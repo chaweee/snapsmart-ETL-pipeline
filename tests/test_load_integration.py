@@ -33,6 +33,21 @@ class LoadIntegrationTests(unittest.TestCase):
             load_batch(self.connection, manifest,
                        {'transformed_bookings.csv': [], 'transformed_payments.csv': []})
 
+    def test_demo_loader_role_has_restricted_privileges(self):
+        with self.connection.cursor() as cursor:
+            cursor.execute("SELECT rolcanlogin, rolsuper, rolcreaterole FROM pg_roles WHERE rolname = 'snapsmart_etl_loader'")
+            role = cursor.fetchone()
+            if role is None:
+                self.skipTest('Optional demo loader role migration is not installed')
+            self.assertEqual(role, (False, False, False))
+            cursor.execute("""SELECT
+                has_table_privilege('snapsmart_etl_loader', 'analytics.bookings', 'SELECT'),
+                has_table_privilege('snapsmart_etl_loader', 'analytics.bookings', 'INSERT'),
+                has_table_privilege('snapsmart_etl_loader', 'analytics.bookings', 'UPDATE'),
+                has_table_privilege('snapsmart_etl_loader', 'analytics.bookings', 'DELETE'),
+                has_table_privilege('snapsmart_etl_loader', 'analytics.load_quarantine_records', 'INSERT')""")
+            self.assertEqual(cursor.fetchone(), (True, True, True, False, True))
+
     def test_foreign_key_failure_rolls_back_parent_and_log(self):
         batch_id, booking_id, missing_booking = (str(uuid4()) for _ in range(3))
         manifest = {'batch_id': batch_id, 'transformation_run_id': batch_id,

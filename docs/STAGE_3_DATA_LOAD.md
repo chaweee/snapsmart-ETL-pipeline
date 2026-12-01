@@ -102,8 +102,10 @@ UTC timestamps, counts, status, validation JSON, an error type and the code
 version string. Quarantine includes JSON payload, reason, resolution flag and
 creation timestamp. These support monitoring and manual investigation; they
 do not currently provide automatic cleanup, resolution or full error coverage.
-The loader uses the configured PostgreSQL role; no dedicated least-privilege
-role is provisioned by the migrations yet.
+The `snapsmart_etl_loader` NOLOGIN role is defined by the role migration with
+limited schema/table permissions. The loader uses whichever PostgreSQL login
+is configured; provisioning a login and assigning this role is an admin task,
+and the existing connection is not automatically switched to the new role.
 
 The CLI also appends JSON lines to `logs/load/load_<batch_id>.log` with UTC
 timestamp, batch/run IDs, STARTED/SUCCESS/FAILED and error type. It does not
@@ -157,7 +159,7 @@ transformed output counts and financial totals.
 Opt-in PostgreSQL integration tests verify that duplicate successful batches
 are blocked and an induced foreign-key violation rolls back parent writes.
 See the README for the command. SQL view alignment, persistent rollback status,
-storage checks, access-role provisioning, automatic retention enforcement,
+storage checks, least-privilege login provisioning, automatic retention enforcement,
 comprehensive quarantine handling,
 recovery flags, and a dashboard are not implemented or verified. The tests
 do not demonstrate those features.

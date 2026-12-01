@@ -57,8 +57,9 @@ are not logged to the database. Local metadata-only logs record connection and
 preflight failures once a valid handover and DSN exist. Failed database logs
 record the post-preflight start and the time the failure was logged. Constraint-violating rows
 are quarantined on a best-effort basis after rollback; stored payloads can
-contain sensitive values, so restrict access. Storage capacity
-checks, access roles, and recovery controls are not implemented. The loader
+contain sensitive values, so restrict access. Automated storage capacity
+checks and dedicated-login provisioning are not implemented; a restricted
+NOLOGIN role is supplied separately. The loader
 checks required target columns/types and current-role privileges before loading.
 The optional integration tests exercise a real PostgreSQL transaction, while
 the other database tests use mocks. Do not use

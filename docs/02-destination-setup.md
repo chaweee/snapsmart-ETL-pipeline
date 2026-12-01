@@ -13,13 +13,21 @@ In the **target project** SQL Editor, run these files in order:
 
 1. `supabase/migrations/202611040001_create_analytics_tables.sql`
 2. `supabase/migrations/202612010001_stage3_load_metadata.sql`
+3. `supabase/migrations/202612010002_create_loader_role.sql`
 
-These migrations expect new, empty destination tables and run in separate
+These migrations expect new, empty destination tables and a new role and run in separate
 transactions. They do not load rows. The second migration adds required batch
 IDs and audit/quarantine tables; it is intended for an empty target and will
 fail if the earlier tables already contain rows. Do not run these on the
 source or production project. Existing deployments require a separate,
 reviewed migration rather than rerunning these files.
+
+The third migration creates `snapsmart_etl_loader` as a NOLOGIN role with
+only the target permissions needed by the loader. It does not create a login,
+grant role membership, or change existing connection credentials. A database
+administrator must provision a separate login and role membership securely;
+until then, a more privileged connection may still be in use. There is no
+dashboard reader role because the agreed demo has no dashboard or views.
 
 ## Data contract
 
