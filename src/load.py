@@ -2,6 +2,7 @@
 
 import argparse
 import csv
+from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 import hashlib
 import io
@@ -21,6 +22,33 @@ TARGET_COLUMNS = {
     'payments': {'payment_id': 'uuid', 'booking_id': 'uuid', 'down_payment': 'numeric',
                  'remaining_balance': 'numeric', 'total_amount': 'numeric', 'batch_id': 'uuid'},
 }
+LOCAL_LOG_DIR = Path(__file__).resolve().parents[1] / 'logs' / 'load'
+
+
+def append_local_log(directory, batch_id, run_id, event, error_code=None):
+    """Append metadata only; never include connection details or record payloads."""
+    batch_id = str(UUID(batch_id))
+    run_id = str(UUID(run_id))
+    if event not in {'STARTED', 'SUCCESS', 'FAILED'}:
+        raise ValueError('Invalid load log event')
+    directory = Path(directory)
+    directory.mkdir(parents=True, exist_ok=True)
+    entry = {'timestamp_utc': datetime.now(timezone.utc).isoformat(),
+             'batch_id': batch_id, 'run_id': run_id, 'event': event}
+    if error_code:
+        entry['error_code'] = error_code
+    path = directory / f'load_{batch_id}.log'
+    # The mode restricts newly created files on POSIX; Windows uses directory ACLs.
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    with os.fdopen(fd, 'a', encoding='utf-8') as file:
+        file.write(json.dumps(entry) + '\n')
+
+
+def try_local_log(batch_id, run_id, event, error_code=None):
+    try:
+        append_local_log(LOCAL_LOG_DIR, batch_id, run_id, event, error_code)
+    except (OSError, ValueError):
+        print('Warning: unable to write local load log.')
 
 
 def validate_handover(path):
@@ -231,10 +259,11 @@ def main(argv=None):
     dsn = os.getenv('SUPABASE_TARGET_DSN', '').strip()
     if not dsn:
         parser.exit(1, 'Set SUPABASE_TARGET_DSN in local .env; do not share credentials.\n')
+    run_id = str(uuid4())
+    try_local_log(manifest['batch_id'], run_id, 'STARTED')
     try:
         with psycopg.connect(dsn, autocommit=True) as connection:
             check_target(connection)
-            run_id = str(uuid4())
             try:
                 load_batch(connection, manifest, tables, run_id)
             except (psycopg.Error, ValueError) as error:
@@ -249,7 +278,9 @@ def main(argv=None):
                 raise
     except (psycopg.Error, ValueError) as error:
         # Do not print connection errors, which may contain connection details.
+        try_local_log(manifest['batch_id'], run_id, 'FAILED', type(error).__name__)
         parser.exit(1, f'Load failed ({type(error).__name__}); check target and batch before retrying.\n')
+    try_local_log(manifest['batch_id'], run_id, 'SUCCESS')
     print(f"Batch {manifest['batch_id']} loaded successfully; load run {run_id}")
     return 0
 

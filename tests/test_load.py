@@ -5,7 +5,7 @@ import unittest
 from unittest.mock import MagicMock
 from decimal import Decimal
 
-from src.load import (TARGET_COLUMNS, check_target, load_batch, log_failed_load,
+from src.load import (TARGET_COLUMNS, append_local_log, check_target, load_batch, log_failed_load,
                       quarantine_failed_record, validate_handover)
 from src.transform import transform
 
@@ -27,6 +27,17 @@ class HandoverTests(unittest.TestCase):
         manifest, tables = validate_handover(self.path)
         self.assertEqual(manifest['batch_id'], BATCH)
         self.assertEqual(tables['transformed_bookings.csv'], [])
+
+    def test_local_log_appends_metadata_without_sensitive_payloads(self):
+        append_local_log(self.directory, BATCH, BATCH, 'STARTED')
+        append_local_log(self.directory, BATCH, BATCH, 'FAILED', 'ValueError')
+        path = self.directory / f'load_{BATCH}.log'
+        entries = [json.loads(line) for line in path.read_text().splitlines()]
+        self.assertEqual([entry['event'] for entry in entries], ['STARTED', 'FAILED'])
+        self.assertEqual(entries[1]['error_code'], 'ValueError')
+        self.assertNotIn('raw_payload', entries[1])
+        with self.assertRaises(ValueError):
+            append_local_log(self.directory, '../../bad', BATCH, 'STARTED')
 
     def test_rejects_changed_file(self):
         with (self.directory / 'transformed_bookings.csv').open('a') as file:

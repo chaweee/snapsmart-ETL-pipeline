@@ -51,7 +51,8 @@ but the loader does not delete target rows missing from a later snapshot.
 The initial end-to-end load has been verified against the demo project. Load
 metadata contains batch-level and per-table success logs and best-effort failed-load logs;
 failures before the load transaction, including connection and preflight failures,
-are not logged to the database. Failed-log timestamps record the logging time,
+are not logged to the database. Local metadata-only logs record connection and
+preflight failures once a valid handover and DSN exist. Failed-log timestamps record the logging time,
 not the actual start and end of the failed attempt. Constraint-violating rows
 are quarantined on a best-effort basis after rollback; stored payloads can
 contain sensitive values, so restrict access. Storage capacity

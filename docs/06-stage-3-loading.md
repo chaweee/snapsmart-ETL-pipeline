@@ -68,6 +68,15 @@ quarantine. Data, including potential personal information, is stored in the
 payload, so database access must be restricted. Other errors do not necessarily
 identify an individual record and are not quarantined.
 
+The CLI also appends JSON lines to `logs/load/load_<batch_id>.log` with UTC
+timestamp, batch/run IDs, STARTED/SUCCESS/FAILED and error type. It does not
+write connection strings or row contents. Missing DSNs and invalid manifests
+are rejected before a run ID is created and are not recorded there. If local
+logging fails the CLI warns but continues. Local log files are Git-ignored and
+retained until an operator removes them; no automatic retention enforcement or
+Windows access-control configuration exists. Restrict the project folder and
+database to authorized team members and back up logs according to team policy.
+
 A successful batch cannot be reloaded using the same batch ID. Failed batches
 can be retried with the same handover, subject to the same checks; there is no
 `--force` option. A new pipeline run creates a new batch and upserts the same
@@ -86,6 +95,7 @@ transformed output counts and financial totals.
 Opt-in PostgreSQL integration tests verify that duplicate successful batches
 are blocked and an induced foreign-key violation rolls back parent writes.
 See the README for the command. SQL view alignment, persistent rollback status,
-storage checks, access-role provisioning, comprehensive quarantine handling,
+storage checks, access-role provisioning, automatic retention enforcement,
+comprehensive quarantine handling,
 recovery flags, and a dashboard are not implemented or verified. The tests
 do not demonstrate those features.
