@@ -216,6 +216,18 @@ def load_batch(connection, manifest, tables, run_id=None):
                     ('total_amount', 'down_payment', 'remaining_balance'), 1)
             ):
                 raise ValueError('Payment count or amount reconciliation failed')
+            cursor.execute("""SELECT count(*) FROM analytics.bookings
+                WHERE batch_id = %s AND (booking_id IS NULL OR client_name IS NULL
+                OR event_date IS NULL OR booking_status IS NULL)""", (batch_id,))
+            if cursor.fetchone()[0]:
+                raise ValueError('Booking required-field validation failed')
+            cursor.execute("""SELECT count(*) FROM analytics.payments p
+                LEFT JOIN analytics.bookings b ON b.booking_id = p.booking_id
+                WHERE p.batch_id = %s AND (p.payment_id IS NULL OR p.booking_id IS NULL
+                OR p.down_payment IS NULL OR p.remaining_balance IS NULL
+                OR p.total_amount IS NULL OR b.booking_id IS NULL)""", (batch_id,))
+            if cursor.fetchone()[0]:
+                raise ValueError('Payment required-field or referential validation failed')
             for table, rows in [('bookings', bookings), ('payments', payments)]:
                 metrics = counts[table]
                 if metrics['inserted'] + metrics['updated'] != len(rows):

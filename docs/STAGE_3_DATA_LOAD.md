@@ -62,7 +62,7 @@ as blocking; there is no separate post-load warning decision engine yet.
 | Manifest approval, file hashes, headers, counts, key and relationship checks | Pre-load | Critical: stop before target writes |
 | Target columns/types and current-role privileges | Pre-load | Critical: stop before load transaction |
 | Successful duplicate batch | Pre-load, inside transaction and advisory lock | Critical: refuse rerun |
-| Batch counts and payment amount sums | Before commit | Critical: rollback on mismatch |
+| Batch counts, payment amount sums, required fields and booking references | Before commit | Critical: rollback on mismatch |
 | Primary keys, foreign key, required fields, amount constraints | During writes | Critical: database error rolls back transaction |
 
 For a successful target batch, received transformed records equal inserted

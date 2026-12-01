@@ -78,7 +78,7 @@ class HandoverTests(unittest.TestCase):
         manifest, tables = validate_handover(self.path)
         connection = MagicMock()
         cursor = connection.cursor.return_value.__enter__.return_value
-        cursor.fetchone.side_effect = [None, (0,), (0, Decimal('0'), Decimal('0'), Decimal('0'))]
+        cursor.fetchone.side_effect = [None, (0,), (0, Decimal('0'), Decimal('0'), Decimal('0')), (0,), (0,)]
         load_batch(connection, manifest, tables)
         transaction = connection.transaction.return_value
         transaction.__exit__.assert_called_once_with(None, None, None)
@@ -147,12 +147,21 @@ class HandoverTests(unittest.TestCase):
                                                'total_amount': '0.00'}]
         connection = MagicMock()
         cursor = connection.cursor.return_value.__enter__.return_value
-        cursor.fetchone.side_effect = [None, (True,), (False,), (1,), (1, Decimal('0'), Decimal('0'), Decimal('0'))]
+        cursor.fetchone.side_effect = [None, (True,), (False,), (1,), (1, Decimal('0'), Decimal('0'), Decimal('0')), (0,), (0,)]
         load_batch(connection, manifest, tables)
         per_table = [call.args[1] for call in cursor.execute.call_args_list
                      if 'transaction_timestamp()' in call.args[0]]
         self.assertEqual([(args[4], args[5:8]) for args in per_table],
                          [('bookings', (1, 1, 0)), ('payments', (1, 0, 1))])
+
+    def test_postload_orphan_rolls_back(self):
+        manifest, tables = validate_handover(self.path)
+        connection = MagicMock()
+        cursor = connection.cursor.return_value.__enter__.return_value
+        cursor.fetchone.side_effect = [None, (0,), (0, Decimal('0'), Decimal('0'), Decimal('0')), (0,), (1,)]
+        with self.assertRaisesRegex(ValueError, 'referential validation failed'):
+            load_batch(connection, manifest, tables)
+        self.assertIs(connection.transaction.return_value.__exit__.call_args.args[0], ValueError)
 
     def test_reconciliation_error_exits_transaction_with_error(self):
         manifest, tables = validate_handover(self.path)
