@@ -1,38 +1,118 @@
-# SnapSmart ETL pipeline
+# SnapSmart ETL Pipeline
 
-This project extracts SnapSmart demo bookings and payment transactions,
-transforms them into cleaned bookings and per-booking payment summaries, and
-loads an approved batch into a separate PostgreSQL/Supabase target.
-The source must be a demo copy, not the original capstone database.
+A Python batch pipeline that extracts fictional SnapSmart bookings and payment
+transactions, cleans and validates them, and loads the results into PostgreSQL
+on Supabase. It is designed for a classroom demonstration, not production use.
+
+## Pipeline overview
+
+```text
+Demo Supabase: public.bookings + public.payments
+    -> Extract: data/raw/*.csv + batch snapshot
+    -> Transform: cleaned CSVs + payment summaries + quality report
+    -> Load: analytics.bookings + analytics.payments
+```
+
+The demo uses **one Supabase project and database**, separate from the original
+SnapSmart project. The source is in the `public` schema and the target is in
+the `analytics` schema. They are separate schemas, not separate databases.
+
+The fictional demo contains 50 bookings and 50 payment transactions. Client
+names include extra spaces or tabs; eight optional package IDs are missing.
+The transformer normalizes name whitespace and preserves missing optional
+package IDs instead of inventing values. Missing required values, invalid
+records or duplicates are quarantined for review; a batch with rejected rows
+is not automatically loaded.
+
+The target has one payment **summary per booking**, so the number of payment
+summaries does not always equal the number of source payment transactions.
+
+## Requirements
+
+- Python 3.11 or later and pip
+- A Supabase **demo** project with the source and analytics schemas configured
+- A Supabase source URL and server key, plus a PostgreSQL target connection
+  string; never put credentials in Git or share them in chat
 
 ## Setup
 
-Install Python 3 and run `python -m pip install -r requirements.txt`. Copy
-`.env.example` to `.env` and set the source and target credentials locally;
-never commit or share `.env`. See `docs/01-data-source.md` and
-`docs/02-destination-setup.md` for source and target setup. The target SQL
-migrations must be applied to the demo project in the documented order. Set
-`SUPABASE_TARGET_MAX_DB_BYTES` and `SUPABASE_TARGET_DB_RESERVE_BYTES` in `.env`
-for the pre-load database-size guard; verify the values against your plan.
-The current demo uses separate `public` and `analytics` schemas in one
-Supabase project. See `docs/STAGE_3_DATA_LOAD.md` for the load contract and
-`docs/05-stage-1-and-2.md` for extraction and transformation.
-
-## Run
+From the repository root:
 
 ```powershell
-python main.py
+python -m pip install -r requirements.txt
+Copy-Item .env.example .env
+```
+
+Open `.env` locally and set `SUPABASE_SOURCE_URL`, `SUPABASE_SOURCE_KEY`, and
+`SUPABASE_TARGET_DSN`. Configure `SUPABASE_TARGET_MAX_DB_BYTES` and
+`SUPABASE_TARGET_DB_RESERVE_BYTES` for your demo. The `.env` file is ignored by
+Git. The configured guard compares current database size with a reference limit;
+it does **not** measure actual free disk space or organization billing quota.
+
+For a fresh demo project, apply the source schema and seed scripts in the order
+described in [demo/README.md](demo/README.md). Apply the target migrations in
+the order described in [destination setup](docs/02-destination-setup.md). Do
+not run the demo seed scripts against the original SnapSmart project.
+
+## Run the presentation demo
+
+```powershell
 python main.py --guided
-python main.py --extract-transform-only
-python main.py --demo-files
-python main.py --demo-files --extract-transform-only
-python src/load.py output/batches/<batch-id>/transformed/handover_manifest.json --validate-only
-python src/load.py output/batches/<batch-id>/transformed/handover_manifest.json
+```
+
+Press Enter at each prompt:
+
+1. **Extract** the demo Supabase source to `data/raw/` and a batch snapshot.
+2. **Transform** the snapshot; the terminal displays a before/after example and
+   paths to the cleaned CSVs and quality report.
+3. **Load** the approved output into the configured `analytics` target tables.
+
+The load writes to the database. A successful run prints the batch ID and
+verified target counts. The CSV files can be opened with Excel, but they are
+**CSV files, not `.xlsx` workbooks**. Avoid saving input CSVs from Excel because
+it may change spaces, IDs, or dates.
+
+To practice extraction and transformation **without writing to the target**:
+
+```powershell
+python main.py --guided --extract-transform-only
+```
+
+To use the fictional local `demo/bookings.csv` and `demo/payments.csv` as the
+source instead of the Supabase source tables:
+
+```powershell
+python main.py --demo-files --guided
+```
+
+This still loads into the target unless `--extract-transform-only` is added.
+`python main.py` runs all three stages without pauses. Each run makes a new
+batch under `output/batches/<batch-id>/`.
+
+## Outputs and validation
+
+| Location | Contents |
+| --- | --- |
+| `data/raw/` | Raw CSVs exported from the demo source database |
+| `output/batches/<batch-id>/extracted.json` | Batch-labelled extraction snapshot |
+| `output/batches/<batch-id>/transformed/` | Cleaned and target-ready CSVs, quality report, and handover manifest |
+| `analytics.bookings` and `analytics.payments` | Loaded bookings and payment summaries |
+| `analytics.load_logs` and `logs/load/` | Database and local load logs |
+
+The loader verifies handover approval, checksums, counts, target schema and
+permissions before writing. It upserts bookings before payment summaries in a
+single transaction and checks target counts, references and amount totals
+before committing. A previously successful batch ID is blocked; a new batch
+updates matching IDs instead of creating duplicates. Rows missing from a later
+full snapshot are not automatically deleted from the target.
+
+## Tests
+
+```powershell
 python -m unittest discover -s tests -v
 ```
 
-To verify duplicate-batch rejection and real transaction rollback against the
-configured **demo** target, after applying migrations and loading a demo batch:
+For the opt-in PostgreSQL integration tests against the **demo target only**:
 
 ```powershell
 $env:SNAPSMART_RUN_DB_TESTS = '1'
@@ -40,40 +120,18 @@ python -m unittest discover -s tests -p 'test_load_integration.py' -v
 Remove-Item Env:SNAPSMART_RUN_DB_TESTS
 ```
 
-The rollback test attempts temporary inserts and deliberately causes a foreign
-key error; PostgreSQL must roll back the transaction. Never run it on production.
+These tests exercise duplicate-batch rejection and rollback. Never run them
+against production.
 
-Replace `<batch-id>` with the ID printed by the pipeline. The first command
-runs all three stages; use `--extract-transform-only` to skip database writes.
-Use `--guided` to pause before each stage and display the raw and cleaned file
-locations for a presentation. Press Enter to continue at each pause.
-Use `--demo-files` to read the fictional `demo/bookings.csv` and
-`demo/payments.csv` instead of Supabase source tables. The output under
-`output/batches/<batch-id>/transformed/` includes cleaned and transformed
-CSV files which Excel can open. These are CSV files, not `.xlsx` workbooks.
-The standalone load command is for an approved batch that was not loaded yet. Validation
-requires an APPROVED manifest and matching hashes, counts, and amount totals.
-The loader writes bookings before payment summaries with upserts in one
-transaction and checks batch counts and financial totals before commit. A
-successfully loaded batch cannot be loaded again. The input is a full snapshot,
-but the loader does not delete target rows missing from a later snapshot.
+## Documentation and limitations
 
-## Current limitations
+- [Demo data and setup](demo/README.md)
+- [Extraction and transformation](docs/05-stage-1-and-2.md)
+- [Stage 3 loading, validation, recovery and limitations](docs/STAGE_3_DATA_LOAD.md)
+- [Target database setup](docs/02-destination-setup.md)
 
-The initial end-to-end load has been verified against the demo project. Load
-metadata contains batch-level and per-table success logs and best-effort
-rollback/failure logs;
-failures before the load transaction, including connection and preflight failures,
-are not logged to the database. Local metadata-only logs record connection and
-preflight failures once a valid handover and DSN exist. Failed database logs
-record the post-preflight start and the time the failure was logged. Constraint-violating rows
-are quarantined on a best-effort basis after rollback; stored payloads can
-contain sensitive values, so restrict access. The configured database-size
-guard does not measure free disk space or the organization billing quota.
-Dedicated-login provisioning is not implemented; a restricted
-NOLOGIN role is supplied separately. The loader
-checks required target columns/types and current-role privileges before loading.
-The optional integration tests exercise a real PostgreSQL transaction, while
-the other database tests use mocks. Do not use
-this implementation with production data. Stage 3 issues remain open until
-their requirements are implemented and verified.
+There is no dashboard, automatic scheduler, separate target database, or
+automatic log-retention enforcement in the current demo. A restricted NOLOGIN
+loader role is provided, but provisioning and using a dedicated login remains
+an administrator task. Failure logs and quarantine are best effort if the
+database connection is unavailable. Do not use real customer data.
