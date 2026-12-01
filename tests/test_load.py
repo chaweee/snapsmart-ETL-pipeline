@@ -4,6 +4,7 @@ import tempfile
 import unittest
 from unittest.mock import MagicMock
 from decimal import Decimal
+from datetime import datetime, timezone
 
 from src.load import (TARGET_COLUMNS, append_local_log, check_target, load_batch, log_failed_load,
                       quarantine_failed_record, validate_handover)
@@ -87,11 +88,14 @@ class HandoverTests(unittest.TestCase):
     def test_failed_attempt_has_separate_transaction(self):
         manifest, tables = validate_handover(self.path)
         connection = MagicMock()
-        log_failed_load(connection, manifest, tables, BATCH, 'ValueError')
+        started = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        log_failed_load(connection, manifest, tables, BATCH, 'ValueError', started)
         cursor = connection.cursor.return_value.__enter__.return_value
-        sql, params = cursor.execute.call_args.args
+        sql, params = cursor.execute.call_args_list[0].args
         self.assertIn("'FAILED'", sql)
         self.assertEqual(params[-1], 'ValueError')
+        self.assertEqual(params[4], started)
+        self.assertIn('load_duration_sec', cursor.execute.call_args_list[1].args[0])
         connection.transaction.return_value.__exit__.assert_called_once_with(None, None, None)
 
     def test_quarantine_records_only_tagged_errors(self):

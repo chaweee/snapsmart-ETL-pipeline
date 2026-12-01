@@ -206,7 +206,7 @@ def load_batch(connection, manifest, tables, run_id=None):
     return run_id
 
 
-def log_failed_load(connection, manifest, tables, run_id, error_code):
+def log_failed_load(connection, manifest, tables, run_id, error_code, started_at):
     """Record a failed attempt separately, after the data transaction rolled back.
 
     This is best-effort: a lost connection or missing permissions may prevent it.
@@ -218,10 +218,13 @@ def log_failed_load(connection, manifest, tables, run_id, error_code):
                 (run_id, transformation_run_id, batch_id, batch_window, table_name,
                  load_type, load_start_ts, load_end_ts, records_received, status,
                  error_code, load_code_version)
-                VALUES (%s, %s, %s, %s, 'batch', 'UPSERT', clock_timestamp(),
+                 VALUES (%s, %s, %s, %s, 'batch', 'UPSERT', %s,
                         clock_timestamp(), %s, 'FAILED', %s, 'stage3-v1')""",
                 (run_id, manifest['transformation_run_id'], manifest['batch_id'],
-                 manifest['batch_window'], sum(len(rows) for rows in tables.values()), error_code))
+                 manifest['batch_window'], started_at, sum(len(rows) for rows in tables.values()), error_code))
+            cursor.execute("""UPDATE analytics.load_logs SET load_duration_sec =
+                GREATEST(0, EXTRACT(EPOCH FROM (load_end_ts - load_start_ts)))
+                WHERE run_id = %s AND table_name = 'batch'""", (run_id,))
 
 
 def quarantine_failed_record(connection, manifest, run_id, error):
@@ -264,11 +267,14 @@ def main(argv=None):
     try:
         with psycopg.connect(dsn, autocommit=True) as connection:
             check_target(connection)
+            with connection.cursor() as cursor:
+                cursor.execute('SELECT clock_timestamp()')
+                started_at = cursor.fetchone()[0]
             try:
                 load_batch(connection, manifest, tables, run_id)
             except (psycopg.Error, ValueError) as error:
                 try:
-                    log_failed_load(connection, manifest, tables, run_id, type(error).__name__)
+                    log_failed_load(connection, manifest, tables, run_id, type(error).__name__, started_at)
                 except psycopg.Error:
                     print('Warning: unable to persist failure log; check connection and permissions.')
                 try:

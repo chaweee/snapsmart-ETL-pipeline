@@ -58,8 +58,11 @@ and reconciliation summary. Per-table rows also record inserted and updated
 counts, using PostgreSQL's `xmax` result from each upsert. The batch row has
 combined received counts; its insert/update breakdown is not measured.
 After a load transaction fails, the CLI attempts to record a separate FAILED
-log, but an unavailable connection can prevent this. Its timestamps indicate
-logging time, not actual execution start/end. Connection/preflight failures
+log, but an unavailable connection can prevent this. Its start timestamp is
+read from the database clock immediately after preflight, and its end is when
+the failure is logged, after rollback. Its duration includes rollback but not
+connection or preflight time.
+Connection/preflight failures
 are not persisted. For a PostgreSQL integrity error during an individual row
 write, the CLI separately attempts to store the first offending row, its table,
 record number and SQLSTATE in quarantine after rollback. This is best effort:

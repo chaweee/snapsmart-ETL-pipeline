@@ -4,7 +4,7 @@ import os
 import unittest
 from uuid import uuid4
 
-from src.load import load_batch, quarantine_failed_record
+from src.load import load_batch, log_failed_load, quarantine_failed_record
 
 
 @unittest.skipUnless(os.getenv('SNAPSMART_RUN_DB_TESTS') == '1',
@@ -58,8 +58,17 @@ class LoadIntegrationTests(unittest.TestCase):
             with self.connection.transaction():
                 self.assertTrue(quarantine_failed_record(self.connection, manifest, batch_id, caught.exception))
                 with self.connection.cursor() as cursor:
+                    cursor.execute("SELECT clock_timestamp() - interval '5 seconds'")
+                    started = cursor.fetchone()[0]
+                log_failed_load(self.connection, manifest, tables, batch_id, 'ForeignKeyViolation', started)
+                with self.connection.cursor() as cursor:
                     cursor.execute('SELECT table_name, record_number FROM analytics.load_quarantine_records WHERE run_id = %s', (batch_id,))
                     self.assertEqual(cursor.fetchone(), ('payments', 1))
+                    cursor.execute('SELECT status, load_start_ts, load_duration_sec FROM analytics.load_logs WHERE run_id = %s', (batch_id,))
+                    status, logged_start, duration = cursor.fetchone()
+                    self.assertEqual(status, 'FAILED')
+                    self.assertEqual(logged_start, started)
+                    self.assertGreaterEqual(duration, 5)
                 raise RuntimeError('rollback test fixture')
 
 
