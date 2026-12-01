@@ -16,8 +16,8 @@ migrations must be applied to the separate target in the documented order.
 ## Run
 
 ```powershell
-python src/pipeline.py
-python src/pipeline.py --extract-transform-only
+python main.py
+python main.py --extract-transform-only
 python src/load.py output/batches/<batch-id>/transformed/handover_manifest.json --validate-only
 python src/load.py output/batches/<batch-id>/transformed/handover_manifest.json
 python -m unittest discover -s tests -v
