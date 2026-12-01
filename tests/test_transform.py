@@ -1,4 +1,5 @@
 import json
+import hashlib
 from pathlib import Path
 import sqlite3
 import tempfile
@@ -31,6 +32,8 @@ class TransformationTests(unittest.TestCase):
             directory = Path(temp)
             report = transform(snapshot, directory)
             self.assertEqual(report['status'], 'REVIEW')
+            manifest = json.loads((directory / 'handover_manifest.json').read_text())
+            self.assertEqual(manifest['handover_status'], 'MANUAL REVIEW')
             self.assertEqual(report['tables']['payments'], {'input': 2, 'accepted': 1, 'rejected': 1, 'reconciled': True})
             self.assertIn('7000.00', (directory / 'transformed_payments.csv').read_text())
             before = (directory / 'transformed_payments.csv').read_bytes()
@@ -54,6 +57,24 @@ class TransformationTests(unittest.TestCase):
             report = transform(snapshot, Path(temp))
             self.assertEqual(report['status'], 'PASS')
             self.assertIn('3000.00,-1000.00,10000.00', (Path(temp) / 'transformed_payments.csv').read_text())
+            manifest = json.loads((Path(temp) / 'handover_manifest.json').read_text())
+            self.assertEqual(manifest['handover_status'], 'APPROVED')
+            self.assertEqual(manifest['batch_id'], BATCH)
+            self.assertEqual(manifest['financial_sums']['total_amount'], '10000.00')
+            self.assertEqual(manifest['files']['transformed_payments.csv']['row_count'], 1)
+            self.assertEqual(manifest['files']['transformed_payments.csv']['sha256'],
+                             hashlib.sha256((Path(temp) / 'transformed_payments.csv').read_bytes()).hexdigest())
+
+    def test_failed_rerun_invalidates_old_handover(self):
+        snapshot = {'run_id': BATCH, 'extraction_started_utc': '2026-01-01T00:00:00Z',
+                    'extraction_mode': 'full', 'records': {'bookings': [booking()], 'payments': [payment()]}}
+        with tempfile.TemporaryDirectory() as temp:
+            directory = Path(temp)
+            transform(snapshot, directory)
+            del snapshot['records']['bookings']
+            with self.assertRaises(KeyError):
+                transform(snapshot, directory)
+            self.assertFalse((directory / 'handover_manifest.json').exists())
 
 
 if __name__ == '__main__':

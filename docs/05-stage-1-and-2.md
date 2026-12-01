@@ -6,10 +6,12 @@ From the repository root, with the demo project's credentials configured as
 described in `01-data-source.md`, run:
 
 ```powershell
-python src/pipeline.py
+python src/pipeline.py --extract-transform-only
 ```
 
-The batch ID printed in the terminal is the extraction run ID. Each run takes
+Omit `--extract-transform-only` to continue to Stage 3 and write to the
+configured target after a passing transformation. The batch ID printed in the
+terminal is the extraction run ID. Each run takes
 a **full** snapshot, without a date filter; the batch window is the entire
 source as observed during that run. Execution is currently **on demand**;
 no scheduler is configured. The Supabase Data API is paginated, so its reads
@@ -30,7 +32,14 @@ deterministic. A new extraction creates a new batch ID and may see new data.
 An interrupted transformation should be rerun; output files are not written
 as an atomic group. Treat results as complete only after `quality_report.json`
 is generated and the process completes successfully. A prior report can
-remain after a failed rerun; use the exit code, not that file alone.
+remain after a failed rerun; use the exit code, not that file alone. The
+handover manifest is removed before rewriting outputs and published last.
+`handover_manifest.json` identifies the batch, full-snapshot window, output
+row counts, SHA-256 hashes and financial totals. Its status is APPROVED only
+when Stage 2 passes; otherwise it is MANUAL REVIEW. The transformation run ID
+currently equals the extraction batch ID; separate transformation executions
+are not individually logged. Stage 3 must independently verify the manifest
+and files before loading; see `src/load.py` for the current implementation.
 
 ## Stage 1: source and extraction contract
 
@@ -39,8 +48,9 @@ PostgreSQL on Supabase. Its purpose is to record bookings and payment
 transactions; the copy contains synthetic data. Supabase REST GET requests
 export the `public` tables to local UTF-8 CSV; Python's CSV library reads
 all rows and keeps only the fields below. The demo extraction includes
-`is_test` bookings. `public` is the source; `analytics` is a later
-destination and is not needed for Stage 1 or 2.
+`is_test` bookings. `public` is the source; `analytics` is the destination
+and is not needed for Stage 1 or 2. In the current demo these schemas are in
+the same new Supabase project, not the original SnapSmart project.
 
 | Table | Column (source type) | Key / reason |
 | --- | --- | --- |

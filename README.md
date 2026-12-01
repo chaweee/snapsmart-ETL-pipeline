@@ -1,2 +1,47 @@
-# daily-sales-batch-pipeline
-Stage 1 Data Extraction for the Daily Sales Batch Data Pipeline
+# SnapSmart ETL pipeline
+
+This project extracts SnapSmart demo bookings and payment transactions,
+transforms them into cleaned bookings and per-booking payment summaries, and
+loads an approved batch into a separate PostgreSQL/Supabase target.
+The source must be a demo copy, not the original capstone database.
+
+## Setup
+
+Install Python 3 and run `python -m pip install -r requirements.txt`. Copy
+`.env.example` to `.env` and set the source and target credentials locally;
+never commit or share `.env`. See `docs/01-data-source.md` and
+`docs/02-destination-setup.md` for source and target setup. The target SQL
+migrations must be applied to the separate target in the documented order.
+
+## Run
+
+```powershell
+python src/pipeline.py
+python src/pipeline.py --extract-transform-only
+python src/load.py output/batches/<batch-id>/transformed/handover_manifest.json --validate-only
+python src/load.py output/batches/<batch-id>/transformed/handover_manifest.json
+python -m unittest discover -s tests -v
+```
+
+Replace `<batch-id>` with the ID printed by the pipeline. The first command
+runs all three stages; use `--extract-transform-only` to skip database writes.
+The standalone load command is for an approved batch that was not loaded yet. Validation
+requires an APPROVED manifest and matching hashes, counts, and amount totals.
+The loader writes bookings before payment summaries with upserts in one
+transaction and checks batch counts and financial totals before commit. A
+successfully loaded batch cannot be loaded again. The input is a full snapshot,
+but the loader does not delete target rows missing from a later snapshot.
+
+## Current limitations
+
+The new target database and end-to-end load have not yet been verified. Load
+metadata contains batch-level success logs and best-effort failed-load logs;
+failures before the load transaction, including connection and preflight failures,
+are not logged to the database. Failed-log timestamps record the logging time,
+not the actual start and end of the failed attempt. Per-table insert/update
+breakdown, quarantine handling, storage capacity
+checks, access roles, and recovery controls are not implemented. The loader
+checks required target columns/types and current-role privileges before loading.
+Mocked tests do not prove real PostgreSQL rollback or connectivity. Do not use
+this implementation with production data. Stage 3 issues remain open until
+their requirements are implemented and verified.

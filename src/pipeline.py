@@ -1,13 +1,25 @@
-"""Run demo extraction and transformation using the same batch ID."""
+"""Run the demo ETL pipeline with the same batch ID across all stages."""
 
+import argparse
 import json
 
-from export_supabase import PROJECT_ROOT, export
-from run_log import logged_run
-from transform import transform
+if __package__:
+    from .export_supabase import PROJECT_ROOT, export
+    from .load import main as load_main
+    from .run_log import logged_run
+    from .transform import transform
+else:
+    from export_supabase import PROJECT_ROOT, export
+    from load import main as load_main
+    from run_log import logged_run
+    from transform import transform
 
 
-def main():
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--extract-transform-only', action='store_true',
+                        help='Do not connect to or write to the target database')
+    args = parser.parse_args(argv)
     batch = {}
 
     def extraction(run):
@@ -22,7 +34,11 @@ def main():
         snapshot = json.load(file)
     report = transform(snapshot, batch_dir / 'transformed')
     print(f"Batch {batch['id']}: {report['status']}; results: {batch_dir / 'transformed'}")
-    return 0 if report['status'] == 'PASS' else 1
+    if report['status'] != 'PASS':
+        return 1
+    if args.extract_transform_only:
+        return 0
+    return load_main([str(batch_dir / 'transformed' / 'handover_manifest.json')])
 
 
 if __name__ == '__main__':

@@ -2,21 +2,25 @@
 
 ## Deployment status
 
-The project owner confirmed that the new Supabase project was created and
-both the source setup/seed scripts and destination migration were run
-successfully. Destination data loading is part of the later ETL issues.
-
-The new demo Supabase project contains both the source and destination:
-
-- `public`: capstone source tables populated using `demo/seed.sql`.
-- `analytics`: simplified destination tables populated by the later Python ETL.
+The owner created a separate Supabase target project. The migrations below
+have not yet been verified there; creating a project does not apply them.
+The source is a separate SnapSmart demo database. The `analytics` schema in
+the target contains the destination tables. The loader is implemented but has
+not yet been verified against the new target database.
 
 ## Apply once
 
-Open the **new demo project** SQL Editor and run
-`supabase/migrations/202611040001_create_analytics_tables.sql`.
-The migration expects the destination tables not to exist and runs in a
-transaction. No rows are loaded by this migration.
+In the **target project** SQL Editor, run these files in order:
+
+1. `supabase/migrations/202611040001_create_analytics_tables.sql`
+2. `supabase/migrations/202612010001_stage3_load_metadata.sql`
+
+These migrations expect new, empty destination tables and run in separate
+transactions. They do not load rows. The second migration adds required batch
+IDs and audit/quarantine tables; it is intended for an empty target and will
+fail if the earlier tables already contain rows. Do not run these on the
+source or production project. Existing deployments require a separate,
+reviewed migration rather than rerunning these files.
 
 ## Data contract
 
@@ -66,8 +70,11 @@ WHERE conrelid IN ('analytics.bookings'::regclass, 'analytics.payments'::regclas
 ORDER BY table_name, conname;
 ```
 
-Expected: five columns per table, both primary keys, a unique payments
-booking ID, and a foreign key from payments to bookings.
+Expected: six columns per table including `batch_id`, both primary keys, a
+unique payments booking ID, and a foreign key from payments to bookings.
+The metadata migration also creates `analytics.load_logs` and
+`analytics.load_quarantine_records`. Creating these tables alone does not
+implement logging, quarantine, permissions, or loading by themselves.
 
 The custom schema can be accessed through a PostgreSQL connection. If issue
 #5 uses the Supabase Data API instead, configure schema exposure and access

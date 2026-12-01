@@ -1,0 +1,106 @@
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import MagicMock
+from decimal import Decimal
+
+from src.load import TARGET_COLUMNS, check_target, load_batch, log_failed_load, validate_handover
+from src.transform import transform
+
+
+BATCH = '30000000-0000-4000-8000-000000000001'
+
+
+class HandoverTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.directory = Path(self.temp.name)
+        snapshot = {'run_id': BATCH, 'extraction_started_utc': '2026-01-01T00:00:00Z',
+                    'extraction_mode': 'full', 'records': {'bookings': [], 'payments': []}}
+        transform(snapshot, self.directory)
+        self.path = self.directory / 'handover_manifest.json'
+
+    def test_approved_empty_handover(self):
+        manifest, tables = validate_handover(self.path)
+        self.assertEqual(manifest['batch_id'], BATCH)
+        self.assertEqual(tables['transformed_bookings.csv'], [])
+
+    def test_rejects_changed_file(self):
+        with (self.directory / 'transformed_bookings.csv').open('a') as file:
+            file.write('changed')
+        with self.assertRaisesRegex(ValueError, 'checksum mismatch'):
+            validate_handover(self.path)
+
+    def test_rejects_review_and_mismatched_totals(self):
+        manifest = json.loads(self.path.read_text())
+        manifest['handover_status'] = 'MANUAL REVIEW'
+        self.path.write_text(json.dumps(manifest))
+        with self.assertRaisesRegex(ValueError, 'not APPROVED'):
+            validate_handover(self.path)
+        manifest['handover_status'] = 'APPROVED'
+        manifest['financial_sums']['total_amount'] = '1.00'
+        self.path.write_text(json.dumps(manifest))
+        with self.assertRaisesRegex(ValueError, 'aggregate mismatch'):
+            validate_handover(self.path)
+
+    def test_loader_commits_only_after_reconciliation(self):
+        manifest, tables = validate_handover(self.path)
+        connection = MagicMock()
+        cursor = connection.cursor.return_value.__enter__.return_value
+        cursor.fetchone.side_effect = [None, (0,), (0, Decimal('0'), Decimal('0'), Decimal('0'))]
+        load_batch(connection, manifest, tables)
+        transaction = connection.transaction.return_value
+        transaction.__exit__.assert_called_once_with(None, None, None)
+        self.assertTrue(any('SUCCESS' in call.args[0] for call in cursor.execute.call_args_list))
+
+    def test_target_schema_and_privileges(self):
+        connection = MagicMock()
+        cursor = connection.cursor.return_value.__enter__.return_value
+        cursor.fetchall.return_value = [(table, column, kind) for table, columns in TARGET_COLUMNS.items()
+                                        for column, kind in columns.items()]
+        cursor.fetchone.return_value = (True,)
+        check_target(connection)
+        cursor.fetchone.return_value = (False,)
+        with self.assertRaisesRegex(ValueError, 'USAGE'):
+            check_target(connection)
+
+    def test_target_schema_mismatch_is_rejected(self):
+        connection = MagicMock()
+        connection.cursor.return_value.__enter__.return_value.fetchall.return_value = []
+        with self.assertRaisesRegex(ValueError, 'schema mismatch'):
+            check_target(connection)
+
+    def test_failed_attempt_has_separate_transaction(self):
+        manifest, tables = validate_handover(self.path)
+        connection = MagicMock()
+        log_failed_load(connection, manifest, tables, BATCH, 'ValueError')
+        cursor = connection.cursor.return_value.__enter__.return_value
+        sql, params = cursor.execute.call_args.args
+        self.assertIn("'FAILED'", sql)
+        self.assertEqual(params[-1], 'ValueError')
+        connection.transaction.return_value.__exit__.assert_called_once_with(None, None, None)
+
+    def test_loader_rejects_duplicate_and_exits_transaction_with_error(self):
+        manifest, tables = validate_handover(self.path)
+        connection = MagicMock()
+        cursor = connection.cursor.return_value.__enter__.return_value
+        cursor.fetchone.return_value = (1,)
+        with self.assertRaisesRegex(ValueError, 'already been successfully loaded'):
+            load_batch(connection, manifest, tables)
+        transaction = connection.transaction.return_value
+        self.assertIs(transaction.__exit__.call_args.args[0], ValueError)
+
+    def test_reconciliation_error_exits_transaction_with_error(self):
+        manifest, tables = validate_handover(self.path)
+        connection = MagicMock()
+        cursor = connection.cursor.return_value.__enter__.return_value
+        cursor.fetchone.side_effect = [None, (1,)]
+        with self.assertRaisesRegex(ValueError, 'reconciliation failed'):
+            load_batch(connection, manifest, tables)
+        self.assertIs(connection.transaction.return_value.__exit__.call_args.args[0], ValueError)
+
+
+if __name__ == '__main__':
+    unittest.main()

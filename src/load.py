@@ -1,0 +1,206 @@
+"""Validate and atomically load an approved Stage 2 handover into PostgreSQL."""
+
+import argparse
+import csv
+from decimal import Decimal, InvalidOperation
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+from uuid import UUID, uuid4
+
+
+CONTRACT = {
+    'transformed_bookings.csv': ['booking_id', 'client_name', 'event_date', 'package_id', 'booking_status'],
+    'transformed_payments.csv': ['payment_id', 'booking_id', 'down_payment', 'remaining_balance', 'total_amount'],
+}
+TARGET_COLUMNS = {
+    'bookings': {'booking_id': 'uuid', 'client_name': 'text', 'event_date': 'date',
+                 'package_id': 'text', 'booking_status': 'text', 'batch_id': 'uuid'},
+    'payments': {'payment_id': 'uuid', 'booking_id': 'uuid', 'down_payment': 'numeric',
+                 'remaining_balance': 'numeric', 'total_amount': 'numeric', 'batch_id': 'uuid'},
+}
+
+
+def validate_handover(path):
+    """Read and validate a manifest and its exact output bytes; return in-memory rows."""
+    path = Path(path)
+    manifest = json.loads(path.read_text(encoding='utf-8'))
+    if manifest.get('handover_status') != 'APPROVED':
+        raise ValueError('Handover is not APPROVED')
+    for key in ('batch_id', 'transformation_run_id'):
+        UUID(manifest[key])
+    if not manifest.get('batch_window'):
+        raise ValueError('Missing batch window')
+    if set(manifest['files']) != set(CONTRACT):
+        raise ValueError('Handover file list does not match the target contract')
+    tables = {}
+    for name, columns in CONTRACT.items():
+        metadata = manifest['files'][name]
+        data = (path.parent / name).read_bytes()
+        if hashlib.sha256(data).hexdigest() != metadata['sha256']:
+            raise ValueError(f'{name}: checksum mismatch')
+        reader = csv.DictReader(io.StringIO(data.decode('utf-8'), newline=''), strict=True)
+        if reader.fieldnames != columns:
+            raise ValueError(f'{name}: unexpected CSV headers')
+        rows = list(reader)
+        if any(None in row or None in row.values() for row in rows):
+            raise ValueError(f'{name}: malformed CSV row')
+        if type(metadata['row_count']) is not int or len(rows) != metadata['row_count']:
+            raise ValueError(f'{name}: row count mismatch')
+        tables[name] = rows
+    for column in ('total_amount', 'down_payment', 'remaining_balance'):
+        try:
+            amounts = [Decimal(row[column]) for row in tables['transformed_payments.csv']]
+            expected = Decimal(manifest['financial_sums'][column])
+            if not expected.is_finite() or any(not amount.is_finite() for amount in amounts):
+                raise ValueError(f'{column}: non-finite amount')
+            if sum(amounts, Decimal('0.00')) != expected:
+                raise ValueError(f'{column}: aggregate mismatch')
+        except (InvalidOperation, TypeError):
+            raise ValueError(f'{column}: invalid amount') from None
+    return manifest, tables
+
+
+def check_target(connection):
+    """Check the target's table contract and current role's required privileges."""
+    with connection.cursor() as cursor:
+        cursor.execute("""SELECT table_name, column_name, data_type
+            FROM information_schema.columns WHERE table_schema = 'analytics'
+            AND table_name IN ('bookings', 'payments')""")
+        found = {}
+        for table, column, data_type in cursor.fetchall():
+            found.setdefault(table, {})[column] = data_type
+        for table, columns in TARGET_COLUMNS.items():
+            for column, data_type in columns.items():
+                if found.get(table, {}).get(column) != data_type:
+                    raise ValueError(f'Target schema mismatch: analytics.{table}.{column}')
+        cursor.execute("SELECT has_schema_privilege(current_user, 'analytics', 'USAGE')")
+        if not cursor.fetchone()[0]:
+            raise ValueError('Target role lacks analytics schema USAGE')
+        for table in ('bookings', 'payments', 'load_logs'):
+            for privilege in ('SELECT', 'INSERT', 'UPDATE'):
+                cursor.execute('SELECT has_table_privilege(current_user, %s, %s)',
+                               (f'analytics.{table}', privilege))
+                if not cursor.fetchone()[0]:
+                    raise ValueError(f'Target role lacks {privilege} on analytics.{table}')
+
+
+def load_batch(connection, manifest, tables, run_id=None):
+    """Upsert a batch atomically, verify it before commit, and reject duplicate batches.
+
+    The caller owns the connection. Failed transactions leave no target writes.
+    """
+    batch_id = manifest['batch_id']
+    run_id = run_id or str(uuid4())
+    bookings = tables['transformed_bookings.csv']
+    payments = tables['transformed_payments.csv']
+    with connection.transaction():
+        with connection.cursor() as cursor:
+            # Serialize loads so duplicate checks and batch-level reconciliation are safe.
+            cursor.execute("SELECT pg_advisory_xact_lock(hashtext('snapsmart-stage3-load'))")
+            cursor.execute("SELECT 1 FROM analytics.load_logs WHERE batch_id = %s AND status = 'SUCCESS' LIMIT 1", (batch_id,))
+            if cursor.fetchone():
+                raise ValueError('Batch has already been successfully loaded')
+            cursor.execute("""INSERT INTO analytics.load_logs
+                (run_id, transformation_run_id, batch_id, batch_window, table_name,
+                 load_type, load_start_ts, records_received, status, load_code_version)
+                VALUES (%s, %s, %s, %s, %s, 'UPSERT', now(), %s, 'RUNNING', 'stage3-v1')""",
+                (run_id, manifest['transformation_run_id'], batch_id, manifest['batch_window'],
+                 'batch', len(bookings) + len(payments)))
+            for row in bookings:
+                cursor.execute("""INSERT INTO analytics.bookings
+                    (booking_id, client_name, event_date, package_id, booking_status, batch_id)
+                    VALUES (%s, %s, %s, %s, %s, %s)
+                    ON CONFLICT (booking_id) DO UPDATE SET client_name = EXCLUDED.client_name,
+                    event_date = EXCLUDED.event_date, package_id = EXCLUDED.package_id,
+                    booking_status = EXCLUDED.booking_status, batch_id = EXCLUDED.batch_id""",
+                    (row['booking_id'], row['client_name'], row['event_date'], row['package_id'] or None,
+                     row['booking_status'], batch_id))
+            for row in payments:
+                cursor.execute("""INSERT INTO analytics.payments
+                    (payment_id, booking_id, down_payment, remaining_balance, total_amount, batch_id)
+                    VALUES (%s, %s, %s, %s, %s, %s)
+                    ON CONFLICT (payment_id) DO UPDATE SET booking_id = EXCLUDED.booking_id,
+                    down_payment = EXCLUDED.down_payment, remaining_balance = EXCLUDED.remaining_balance,
+                    total_amount = EXCLUDED.total_amount, batch_id = EXCLUDED.batch_id""",
+                    (row['payment_id'], row['booking_id'], row['down_payment'], row['remaining_balance'],
+                     row['total_amount'], batch_id))
+            cursor.execute('SELECT count(*) FROM analytics.bookings WHERE batch_id = %s', (batch_id,))
+            if cursor.fetchone()[0] != len(bookings):
+                raise ValueError('Booking count reconciliation failed')
+            cursor.execute('''SELECT count(*), COALESCE(sum(total_amount), 0),
+                COALESCE(sum(down_payment), 0), COALESCE(sum(remaining_balance), 0)
+                FROM analytics.payments WHERE batch_id = %s''', (batch_id,))
+            result = cursor.fetchone()
+            expected = manifest['financial_sums']
+            if result[0] != len(payments) or any(
+                result[index] != Decimal(expected[column]) for index, column in enumerate(
+                    ('total_amount', 'down_payment', 'remaining_balance'), 1)
+            ):
+                raise ValueError('Payment count or amount reconciliation failed')
+            cursor.execute("""UPDATE analytics.load_logs SET status = 'SUCCESS',
+                load_end_ts = clock_timestamp(), load_duration_sec = EXTRACT(EPOCH FROM (clock_timestamp() - load_start_ts)),
+                post_load_result = %s::jsonb WHERE run_id = %s AND table_name = 'batch'""",
+                (json.dumps({'bookings': len(bookings), 'payments': len(payments), 'reconciled': True}), run_id))
+    return run_id
+
+
+def log_failed_load(connection, manifest, tables, run_id, error_code):
+    """Record a failed attempt separately, after the data transaction rolled back.
+
+    This is best-effort: a lost connection or missing permissions may prevent it.
+    Error messages and record payloads are deliberately not stored.
+    """
+    with connection.transaction():
+        with connection.cursor() as cursor:
+            cursor.execute("""INSERT INTO analytics.load_logs
+                (run_id, transformation_run_id, batch_id, batch_window, table_name,
+                 load_type, load_start_ts, load_end_ts, records_received, status,
+                 error_code, load_code_version)
+                VALUES (%s, %s, %s, %s, 'batch', 'UPSERT', clock_timestamp(),
+                        clock_timestamp(), %s, 'FAILED', %s, 'stage3-v1')""",
+                (run_id, manifest['transformation_run_id'], manifest['batch_id'],
+                 manifest['batch_window'], sum(len(rows) for rows in tables.values()), error_code))
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('manifest', type=Path, help='Path to handover_manifest.json')
+    parser.add_argument('--validate-only', action='store_true', help='Check handover without connecting to the target')
+    args = parser.parse_args(argv)
+    try:
+        manifest, tables = validate_handover(args.manifest)
+    except (OSError, UnicodeError, ValueError, KeyError, TypeError, csv.Error) as error:
+        parser.exit(1, f'Handover validation failed: {error}\n')
+    if args.validate_only:
+        print(f"Batch {manifest['batch_id']}: handover valid; no database writes performed")
+        return 0
+    from dotenv import load_dotenv
+    import psycopg
+    load_dotenv(Path(__file__).resolve().parents[1] / '.env')
+    dsn = os.getenv('SUPABASE_TARGET_DSN', '').strip()
+    if not dsn:
+        parser.exit(1, 'Set SUPABASE_TARGET_DSN in local .env; do not share credentials.\n')
+    try:
+        with psycopg.connect(dsn, autocommit=True) as connection:
+            check_target(connection)
+            run_id = str(uuid4())
+            try:
+                load_batch(connection, manifest, tables, run_id)
+            except (psycopg.Error, ValueError) as error:
+                try:
+                    log_failed_load(connection, manifest, tables, run_id, type(error).__name__)
+                except psycopg.Error:
+                    print('Warning: unable to persist failure log; check connection and permissions.')
+                raise
+    except (psycopg.Error, ValueError) as error:
+        # Do not print connection errors, which may contain connection details.
+        parser.exit(1, f'Load failed ({type(error).__name__}); check target and batch before retrying.\n')
+    print(f"Batch {manifest['batch_id']} loaded successfully; load run {run_id}")
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

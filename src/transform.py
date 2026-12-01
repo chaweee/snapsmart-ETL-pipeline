@@ -6,6 +6,7 @@ from contextlib import closing
 import csv
 from datetime import date, datetime, timezone
 from decimal import Decimal, InvalidOperation
+import hashlib
 import json
 from pathlib import Path
 import sqlite3
@@ -117,12 +118,15 @@ def write_csv(path, columns, rows):
 
 
 def transform(snapshot, directory):
+    directory.mkdir(parents=True, exist_ok=True)
+    # Never leave an old approval behind if a rerun fails partway through.
+    manifest_path = directory / 'handover_manifest.json'
+    manifest_path.unlink(missing_ok=True)
     run_id = str(UUID(snapshot['run_id']))
     if snapshot.get('extraction_mode') != 'full':
         raise ValueError('Expected a full extraction snapshot')
     raw = snapshot['records']
     bookings, payments, rejected = process(raw['bookings'], raw['payments'])
-    directory.mkdir(parents=True, exist_ok=True)
     write_csv(directory / 'cleaned_bookings.csv', ['id', 'client_name', 'event_date', 'package_id', 'status', 'total_amount'], bookings)
     write_csv(directory / 'cleaned_payments.csv', ['id', 'booking_id', 'amount', 'status', 'created_at'], payments)
     grouped = defaultdict(list)
@@ -180,6 +184,27 @@ def transform(snapshot, directory):
               'checks': {name: {'passed': passed, 'severity': 'critical'} for name, passed in checks.items()},
               'rejection_rate_percent': round(100 * rejected_total / sum(len(raw[t]) for t in results), 2) if any(raw[t] for t in results) else 0}
     (directory / 'quality_report.json').write_text(json.dumps(report, indent=2) + '\n', encoding='utf-8')
+    files = {}
+    for name, count in [('transformed_bookings.csv', len(bookings)),
+                        ('transformed_payments.csv', len(summaries))]:
+        files[name] = {'row_count': count,
+                       'sha256': hashlib.sha256((directory / name).read_bytes()).hexdigest()}
+    manifest = {
+        'batch_id': run_id,
+        # Stage 2 is currently deterministic per extraction, not a separately logged run.
+        'transformation_run_id': run_id,
+        'batch_window': report['batch_window'],
+        'extraction_started_utc': report['extraction_started_utc'],
+        'handover_status': 'APPROVED' if report['status'] == 'PASS' else 'MANUAL REVIEW',
+        'files': files,
+        'financial_sums': {
+            column: str(sum((Decimal(row[column]) for row in summaries), Decimal('0.00')))
+            for column in ('total_amount', 'down_payment', 'remaining_balance')
+        },
+    }
+    temporary = directory / 'handover_manifest.json.tmp'
+    temporary.write_text(json.dumps(manifest, indent=2) + '\n', encoding='utf-8')
+    temporary.replace(manifest_path)
     return report
 
 
