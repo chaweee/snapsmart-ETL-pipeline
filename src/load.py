@@ -403,6 +403,8 @@ def main(argv=None):
         parser.exit(1, f'Load failed ({type(error).__name__}); check target and batch before retrying.\n')
     try_local_log(manifest['batch_id'], run_id, 'SUCCESS')
     print(f"Batch {manifest['batch_id']} loaded successfully; load run {run_id}")
+    print(f"Verified target batch: {len(tables['transformed_bookings.csv'])} bookings, "
+          f"{len(tables['transformed_payments.csv'])} payment summaries")
     return 0
 
 

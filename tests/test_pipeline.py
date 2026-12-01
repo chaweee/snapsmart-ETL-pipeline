@@ -66,6 +66,20 @@ class PipelineTests(unittest.TestCase):
             export.assert_not_called()
             self.assertIn(str(root / 'demo' / 'bookings.csv'), extract.call_args.args[0])
 
+    def test_guided_mode_pauses_for_each_stage(self):
+        with patch('builtins.input', return_value='') as prompt:
+            result, loader = self.run_pipeline('PASS', ['--guided'])
+        self.assertEqual(result, 0)
+        self.assertTrue(loader.called)
+        self.assertEqual(prompt.call_count, 3)
+
+    def test_guided_extract_only_skips_load_pause(self):
+        with patch('builtins.input', return_value='') as prompt:
+            result, loader = self.run_pipeline('PASS', ['--guided', '--extract-transform-only'])
+        self.assertEqual(result, 0)
+        loader.assert_not_called()
+        self.assertEqual(prompt.call_count, 2)
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -22,6 +22,7 @@ Supabase project. See `docs/STAGE_3_DATA_LOAD.md` for the load contract and
 
 ```powershell
 python main.py
+python main.py --guided
 python main.py --extract-transform-only
 python main.py --demo-files
 python main.py --demo-files --extract-transform-only
@@ -44,6 +45,8 @@ key error; PostgreSQL must roll back the transaction. Never run it on production
 
 Replace `<batch-id>` with the ID printed by the pipeline. The first command
 runs all three stages; use `--extract-transform-only` to skip database writes.
+Use `--guided` to pause before each stage and display the raw and cleaned file
+locations for a presentation. Press Enter to continue at each pause.
 Use `--demo-files` to read the fictional `demo/bookings.csv` and
 `demo/payments.csv` instead of Supabase source tables. The output under
 `output/batches/<batch-id>/transformed/` includes cleaned and transformed
