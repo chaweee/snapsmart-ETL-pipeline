@@ -153,10 +153,14 @@ target and batch success log before manually retrying the same handover.
 
 ## Verification and current gaps
 
-The expanded 20-row demo was loaded successfully: 20 source bookings and 20
-source payment transactions yielded 20 target bookings and 20 payment summaries
-with no orphan summaries. This dataset starts with `demo/seed.sql` and adds
-`demo/seed_additional_14.sql` once. Payment transactions and summaries have different
+The presentation demo was loaded successfully: 50 source bookings and 50
+source payment transactions yielded 50 target bookings and 50 payment summaries
+with no orphan summaries. The 50 demo source client names have intentional
+leading/trailing spaces; the loaded target names are trimmed. This is a
+demonstration of fixable whitespace, not a claim that the batch contains every
+kind of dirty data. The dataset starts with `demo/seed.sql`, followed once by
+`demo/seed_additional_14.sql` and `demo/seed_presentation_50.sql`.
+Payment transactions and summaries have different
 granularity, so their counts must not generally be equated. The Stage 2 report
 reconciles source transaction counts; the manifest and loader reconcile
 transformed output counts and financial totals.

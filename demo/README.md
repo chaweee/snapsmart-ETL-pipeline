@@ -70,6 +70,26 @@ overwrite existing records. These are valid source rows; intentionally
 malformed CSV fixtures belong to the later validation issue.
 # Expanded demo dataset
 
+For the presentation, run `seed_presentation_50.sql` once after the first two
+seed scripts. It adds bookings/payments 21–50 and puts leading/trailing spaces
+on all 50 demo client names. Stage 2 removes these spaces. This deliberately
+fixable issue demonstrates cleaning without producing rejected records; it is
+not a demonstration of every validation rule or of severely corrupt data.
+Never run these scripts on the original project.
+
+To show source versus target whitespace clearly after running `python main.py`:
+
+```sql
+SELECT '[' || s.client_name || ']' AS source_name,
+       '[' || t.client_name || ']' AS cleaned_name,
+       length(s.client_name) AS source_length,
+       length(t.client_name) AS cleaned_length
+FROM public.bookings AS s
+JOIN analytics.bookings AS t ON t.booking_id = s.id
+ORDER BY s.id
+LIMIT 10;
+```
+
 After applying `source_schema.sql` and `seed.sql` to the **demo project only**,
 `seed_additional_14.sql` adds 14 fictional bookings and 14 payments, bringing
 the original seed from 6 to 20 of each. Run it only once; it fails on existing
