@@ -40,7 +40,8 @@ payments (0..1).
 Stage 2 produces an APPROVED manifest only when its quality report passes;
 otherwise it marks MANUAL REVIEW and the pipeline stops before load. Before
 connecting, the loader checks approval, required file names, SHA-256 hashes,
-CSV headers and row counts, and exact financial totals. It also checks target
+CSV headers and row counts, required values, unique IDs, a one-to-one booking
+to payment-summary relationship, and exact financial totals. It also checks target
 column names/types and current-role privileges. It does **not** yet check
 available storage capacity or every table constraint before loading.
 

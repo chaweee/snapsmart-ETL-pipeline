@@ -7,7 +7,7 @@ from decimal import Decimal
 from datetime import datetime, timezone
 
 from src.load import (TARGET_COLUMNS, append_local_log, check_target, load_batch, log_failed_load,
-                      quarantine_failed_record, validate_handover)
+                      quarantine_failed_record, validate_handover, validate_target_rows)
 from src.transform import transform
 
 
@@ -39,6 +39,22 @@ class HandoverTests(unittest.TestCase):
         self.assertNotIn('raw_payload', entries[1])
         with self.assertRaises(ValueError):
             append_local_log(self.directory, '../../bad', BATCH, 'STARTED')
+
+    def test_target_row_checks_reject_missing_keys_and_orphans(self):
+        booking = {'booking_id': BATCH, 'client_name': 'Test', 'event_date': '2026-01-01',
+                   'package_id': '', 'booking_status': 'Confirmed'}
+        payment = {'payment_id': BATCH, 'booking_id': BATCH, 'down_payment': '0.00',
+                   'remaining_balance': '0.00', 'total_amount': '0.00'}
+        tables = {'transformed_bookings.csv': [booking], 'transformed_payments.csv': [payment]}
+        validate_target_rows(tables)
+        with self.assertRaisesRegex(ValueError, 'Duplicate booking'):
+            validate_target_rows({**tables, 'transformed_bookings.csv': [booking, dict(booking)]})
+        with self.assertRaisesRegex(ValueError, 'missing booking'):
+            validate_target_rows({**tables, 'transformed_bookings.csv': []})
+        with self.assertRaisesRegex(ValueError, 'missing its payment summary'):
+            validate_target_rows({**tables, 'transformed_payments.csv': []})
+        with self.assertRaisesRegex(ValueError, 'missing required'):
+            validate_target_rows({**tables, 'transformed_bookings.csv': [dict(booking, client_name=' ')]})
 
     def test_rejects_changed_file(self):
         with (self.directory / 'transformed_bookings.csv').open('a') as file:

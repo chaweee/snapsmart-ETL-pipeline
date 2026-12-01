@@ -51,6 +51,37 @@ def try_local_log(batch_id, run_id, event, error_code=None):
         print('Warning: unable to write local load log.')
 
 
+def validate_target_rows(tables):
+    """Reject invalid keys and required fields without changing transformed data."""
+    bookings = tables['transformed_bookings.csv']
+    payments = tables['transformed_payments.csv']
+    booking_ids = set()
+    payment_ids = set()
+    payment_bookings = set()
+    for row in bookings:
+        if any(not row[column].strip() for column in ('booking_id', 'client_name', 'event_date', 'booking_status')):
+            raise ValueError('Bookings contain a missing required value')
+        key = str(UUID(row['booking_id']))
+        if key in booking_ids:
+            raise ValueError('Duplicate booking key')
+        booking_ids.add(key)
+    for row in payments:
+        if any(not row[column].strip() for column in CONTRACT['transformed_payments.csv']):
+            raise ValueError('Payment summaries contain a missing required value')
+        key = str(UUID(row['payment_id']))
+        booking_id = str(UUID(row['booking_id']))
+        if key in payment_ids:
+            raise ValueError('Duplicate payment key')
+        if booking_id in payment_bookings:
+            raise ValueError('Multiple payment summaries for one booking')
+        if booking_id not in booking_ids:
+            raise ValueError('Payment summary references a missing booking')
+        payment_ids.add(key)
+        payment_bookings.add(booking_id)
+    if payment_bookings != booking_ids:
+        raise ValueError('A booking is missing its payment summary')
+
+
 def validate_handover(path):
     """Read and validate a manifest and its exact output bytes; return in-memory rows."""
     path = Path(path)
@@ -78,6 +109,7 @@ def validate_handover(path):
         if type(metadata['row_count']) is not int or len(rows) != metadata['row_count']:
             raise ValueError(f'{name}: row count mismatch')
         tables[name] = rows
+    validate_target_rows(tables)
     for column in ('total_amount', 'down_payment', 'remaining_balance'):
         try:
             amounts = [Decimal(row[column]) for row in tables['transformed_payments.csv']]
