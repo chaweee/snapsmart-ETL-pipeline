@@ -34,10 +34,14 @@ SELECT
 FROM generate_series(21, 50) AS n;
 
 -- Whitespace is deliberately fixable, so the approved batch can still load.
-UPDATE public.bookings
-SET client_name = '  ' || btrim(client_name) || '  '
-WHERE is_test = true
-  AND id IN (SELECT ('10000000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid
-             FROM generate_series(1, 50) AS n);
+UPDATE public.bookings AS b
+SET client_name = CASE
+  WHEN demo.n % 3 = 0 THEN '  ' || btrim(b.client_name) || '  '
+  WHEN demo.n % 3 = 1 THEN '  ' || replace(btrim(b.client_name), ' ', '   ') || '  '
+  ELSE chr(9) || replace(btrim(b.client_name), ' ', chr(9)) || chr(9)
+END
+FROM generate_series(1, 50) AS demo(n)
+WHERE b.is_test = true
+  AND b.id = ('10000000-0000-4000-8000-' || lpad(demo.n::text, 12, '0'))::uuid;
 
 COMMIT;

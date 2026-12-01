@@ -71,7 +71,8 @@ malformed CSV fixtures belong to the later validation issue.
 # Expanded demo dataset
 
 `bookings.csv` and `payments.csv` are fictional sample inputs containing 50
-rows each. All booking names intentionally contain extra outer whitespace.
+rows each. Booking names contain three intentional, fixable whitespace
+patterns: outer spaces, repeated internal spaces, and tabs.
 Run `python main.py --demo-files` to extract these local files, transform them,
 and load the configured demo target. To produce files without writing to any
 database, run `python main.py --demo-files --extract-transform-only`.
@@ -85,8 +86,9 @@ Excel may strip spaces or reformat fields if files are saved from Excel.
 
 For the presentation, run `seed_presentation_50.sql` once after the first two
 seed scripts. It adds bookings/payments 21–50 and puts leading/trailing spaces
-on all 50 demo client names. Stage 2 removes these spaces. This deliberately
-fixable issue demonstrates cleaning without producing rejected records; it is
+on all 50 demo client names, including repeated internal spaces or tabs.
+Stage 2 normalizes these to single spaces. This deliberately fixable issue
+demonstrates cleaning without producing rejected records; it is
 not a demonstration of every validation rule or of severely corrupt data.
 Never run these scripts on the original project.
 

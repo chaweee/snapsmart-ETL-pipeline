@@ -156,8 +156,8 @@ target and batch success log before manually retrying the same handover.
 The presentation demo was loaded successfully: 50 source bookings and 50
 source payment transactions yielded 50 target bookings and 50 payment summaries
 with no orphan summaries. The 50 demo source client names have intentional
-leading/trailing spaces; the loaded target names are trimmed. This is a
-demonstration of fixable whitespace, not a claim that the batch contains every
+extra spaces or tabs; the loaded target names use normalized single spaces.
+This is a demonstration of fixable whitespace, not a claim that the batch contains every
 kind of dirty data. The dataset starts with `demo/seed.sql`, followed once by
 `demo/seed_additional_14.sql` and `demo/seed_presentation_50.sql`.
 Payment transactions and summaries have different

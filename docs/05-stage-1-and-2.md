@@ -122,7 +122,8 @@ contains input, accepted, rejected, reconciliation and rejection rate.
 | C09 | Payment status not one of source schema's allowed values | Quarantine; avoid invented mappings |
 | C10 | Payment timestamp invalid or missing timezone | Quarantine; ordering must be unambiguous |
 
-All string fields are trimmed; UUIDs become canonical lowercase UUIDs,
+All string fields are trimmed; repeated whitespace in client names is
+collapsed to single spaces. UUIDs become canonical lowercase UUIDs,
 dates ISO `YYYY-MM-DD`, timestamps UTC ISO 8601, and money exact Decimal
 with two decimals. Blank nullable `package_id` stays blank. Unknown status
 codes are rejected, not mapped. IDs linked to rejected bookings are orphans.

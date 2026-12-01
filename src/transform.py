@@ -9,6 +9,7 @@ from decimal import Decimal, InvalidOperation
 import hashlib
 import json
 from pathlib import Path
+import re
 import sqlite3
 from uuid import UUID, uuid4
 
@@ -70,6 +71,8 @@ def process(bookings, payments):
 
     for number, original in enumerate(bookings, 1):
         row = {key: value.strip() for key, value in original.items()}
+        # Normalize whitespace inside names as well as at the boundaries.
+        row['client_name'] = re.sub(r'\s+', ' ', row['client_name'])
         reasons = []
         key = uuid_value(row['id'])
         if not key: reasons.append('C01')
