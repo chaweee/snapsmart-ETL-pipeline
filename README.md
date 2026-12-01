@@ -23,6 +23,18 @@ python src/load.py output/batches/<batch-id>/transformed/handover_manifest.json
 python -m unittest discover -s tests -v
 ```
 
+To verify duplicate-batch rejection and real transaction rollback against the
+configured **demo** target, after applying migrations and loading a demo batch:
+
+```powershell
+$env:SNAPSMART_RUN_DB_TESTS = '1'
+python -m unittest discover -s tests -p 'test_load_integration.py' -v
+Remove-Item Env:SNAPSMART_RUN_DB_TESTS
+```
+
+The rollback test attempts temporary inserts and deliberately causes a foreign
+key error; PostgreSQL must roll back the transaction. Never run it on production.
+
 Replace `<batch-id>` with the ID printed by the pipeline. The first command
 runs all three stages; use `--extract-transform-only` to skip database writes.
 The standalone load command is for an approved batch that was not loaded yet. Validation
@@ -42,6 +54,7 @@ not the actual start and end of the failed attempt. Per-table insert/update
 breakdown, quarantine handling, storage capacity
 checks, access roles, and recovery controls are not implemented. The loader
 checks required target columns/types and current-role privileges before loading.
-Mocked tests do not prove real PostgreSQL rollback or connectivity. Do not use
+The optional integration tests exercise a real PostgreSQL transaction, while
+the other database tests use mocks. Do not use
 this implementation with production data. Stage 3 issues remain open until
 their requirements are implemented and verified.
