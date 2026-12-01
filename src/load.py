@@ -26,6 +26,10 @@ TARGET_COLUMNS = {
 LOCAL_LOG_DIR = Path(__file__).resolve().parents[1] / 'logs' / 'load'
 
 
+class DatabaseSizeError(ValueError):
+    """Configured database-size guard failed before target writes."""
+
+
 def append_local_log(directory, batch_id, run_id, event, error_code=None):
     """Append metadata only; never include connection details or record payloads."""
     batch_id = str(UUID(batch_id))
@@ -178,6 +182,22 @@ def check_target(connection):
                                (f'analytics.{table}', privilege))
                 if not cursor.fetchone()[0]:
                     raise ValueError(f'Target role lacks {privilege} on analytics.{table}')
+
+
+def check_database_size(connection, maximum, reserve):
+    """Check configured size headroom; does not measure free disk or org quota."""
+    try:
+        maximum, reserve = int(maximum), int(reserve)
+    except (ValueError, TypeError):
+        raise DatabaseSizeError('Set valid database size limit and reserve in bytes') from None
+    if maximum <= 0 or reserve <= 0 or reserve >= maximum:
+        raise DatabaseSizeError('Database size limit must exceed the positive reserve')
+    with connection.cursor() as cursor:
+        cursor.execute('SELECT pg_database_size(current_database())')
+        size = cursor.fetchone()[0]
+    if size + reserve > maximum:
+        raise DatabaseSizeError('Database size is too close to the configured limit')
+    return {'database_bytes': size, 'limit_bytes': maximum, 'reserve_bytes': reserve}
 
 
 def execute_row(cursor, sql, params, table, record_number, row):
@@ -351,6 +371,12 @@ def main(argv=None):
     try:
         with connect_target(dsn) as connection:
             check_target(connection)
+            capacity = check_database_size(
+                connection, os.getenv('SUPABASE_TARGET_MAX_DB_BYTES', ''),
+                os.getenv('SUPABASE_TARGET_DB_RESERVE_BYTES', '50000000'))
+            print(f"Database size check: {capacity['database_bytes']} bytes; "
+                  f"configured limit {capacity['limit_bytes']} bytes; "
+                  f"reserve {capacity['reserve_bytes']} bytes (not free disk space)")
             with connection.cursor() as cursor:
                 cursor.execute('SELECT clock_timestamp()')
                 started_at = cursor.fetchone()[0]
@@ -372,6 +398,8 @@ def main(argv=None):
     except (psycopg.Error, ValueError) as error:
         # Do not print connection errors, which may contain connection details.
         try_local_log(manifest['batch_id'], run_id, 'FAILED', type(error).__name__)
+        if isinstance(error, DatabaseSizeError):
+            parser.exit(1, f'Database size check failed: {error}\n')
         parser.exit(1, f'Load failed ({type(error).__name__}); check target and batch before retrying.\n')
     try_local_log(manifest['batch_id'], run_id, 'SUCCESS')
     print(f"Batch {manifest['batch_id']} loaded successfully; load run {run_id}")

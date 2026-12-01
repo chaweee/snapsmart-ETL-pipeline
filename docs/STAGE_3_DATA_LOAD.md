@@ -47,7 +47,11 @@ connecting, the loader checks approval, required file names, SHA-256 hashes,
 CSV headers and row counts, required values, unique IDs, a one-to-one booking
 to payment-summary relationship, and exact financial totals. It also checks target
 column names/types and current-role privileges. It does **not** yet check
-available storage capacity or every table constraint before loading.
+actual free disk capacity or every table constraint before loading. The CLI
+compares `pg_database_size(current_database())` plus a configured reserve
+against `SUPABASE_TARGET_MAX_DB_BYTES`; it stops if the setting is missing,
+invalid, or the size plus reserve exceeds the configured limit. The reserve
+is an allowance, not a prediction or guarantee of enough storage.
 
 The loader serializes loads with a PostgreSQL transaction-level advisory lock,
 rejects a previously successful batch, then upserts bookings before summaries
@@ -65,6 +69,7 @@ Stage 2 separately produces MANUAL REVIEW when its quality checks fail.
 | --- | --- | --- |
 | Manifest approval, file hashes, headers, counts, key and relationship checks | Pre-load | Critical: stop before target writes |
 | Target columns/types and current-role privileges | Pre-load | Critical: stop before load transaction |
+| Current database size plus configured reserve | Pre-load | Critical: stop if limit is missing, invalid or exceeded |
 | Successful duplicate batch | Pre-load, inside transaction and advisory lock | Critical: refuse rerun |
 | Batch counts, payment amount sums, required fields and booking references | Before commit | Critical: rollback on mismatch |
 | Primary keys, foreign key, required fields, amount constraints | During writes | Critical: database error rolls back transaction |
@@ -159,7 +164,7 @@ transformed output counts and financial totals.
 Opt-in PostgreSQL integration tests verify that duplicate successful batches
 are blocked and an induced foreign-key violation rolls back parent writes.
 See the README for the command. SQL view alignment, persistent rollback status,
-storage checks, least-privilege login provisioning, automatic retention enforcement,
+actual free-disk and organization-quota checks, least-privilege login provisioning, automatic retention enforcement,
 comprehensive quarantine handling,
 recovery flags, and a dashboard are not implemented or verified. The tests
 do not demonstrate those features.

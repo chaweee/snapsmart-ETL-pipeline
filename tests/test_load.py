@@ -7,7 +7,7 @@ from unittest.mock import patch
 from decimal import Decimal
 from datetime import datetime, timezone
 
-from src.load import (TARGET_COLUMNS, append_local_log, check_target, connect_target, load_batch, load_decision, log_failed_load,
+from src.load import (TARGET_COLUMNS, append_local_log, check_database_size, check_target, connect_target, load_batch, load_decision, log_failed_load,
                       quarantine_failed_record, validate_handover, validate_target_rows)
 from src.transform import transform
 
@@ -101,6 +101,19 @@ class HandoverTests(unittest.TestCase):
         connection.cursor.return_value.__enter__.return_value.fetchall.return_value = []
         with self.assertRaisesRegex(ValueError, 'schema mismatch'):
             check_target(connection)
+
+    def test_database_size_guard(self):
+        connection = MagicMock()
+        cursor = connection.cursor.return_value.__enter__.return_value
+        cursor.fetchone.return_value = (100,)
+        result = check_database_size(connection, '500', '50')
+        self.assertEqual(result['database_bytes'], 100)
+        cursor.fetchone.return_value = (451,)
+        with self.assertRaisesRegex(ValueError, 'too close'):
+            check_database_size(connection, '500', '50')
+        for maximum, reserve in [('', '50'), ('500', '0'), ('500', '500')]:
+            with self.assertRaises(ValueError):
+                check_database_size(connection, maximum, reserve)
 
     def test_failed_attempt_has_separate_transaction(self):
         manifest, tables = validate_handover(self.path)
