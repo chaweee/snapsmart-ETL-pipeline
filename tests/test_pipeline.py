@@ -43,6 +43,29 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(result, 0)
         loader.assert_not_called()
 
+    def test_demo_files_uses_csv_extraction_not_supabase(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            batch_dir = root / 'output' / 'batches' / 'batch-1'
+            batch_dir.mkdir(parents=True)
+            (batch_dir / 'extracted.json').write_text(json.dumps({'records': {}}))
+
+            def logged(operation):
+                class Run:
+                    pipeline_run_id = 'batch-1'
+                return operation(Run())
+
+            with patch.object(pipeline, 'PROJECT_ROOT', root), \
+                 patch.object(pipeline, 'logged_run', side_effect=logged), \
+                 patch.object(pipeline, 'extract', return_value=0) as extract, \
+                 patch.object(pipeline, 'export') as export, \
+                 patch.object(pipeline, 'transform', return_value={'status': 'PASS'}), \
+                 patch.object(pipeline, 'load_main', return_value=0):
+                self.assertEqual(pipeline.main(['--demo-files']), 0)
+            extract.assert_called_once()
+            export.assert_not_called()
+            self.assertIn(str(root / 'demo' / 'bookings.csv'), extract.call_args.args[0])
+
 
 if __name__ == '__main__':
     unittest.main()

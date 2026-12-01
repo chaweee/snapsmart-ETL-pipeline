@@ -23,6 +23,8 @@ Supabase project. See `docs/STAGE_3_DATA_LOAD.md` for the load contract and
 ```powershell
 python main.py
 python main.py --extract-transform-only
+python main.py --demo-files
+python main.py --demo-files --extract-transform-only
 python src/load.py output/batches/<batch-id>/transformed/handover_manifest.json --validate-only
 python src/load.py output/batches/<batch-id>/transformed/handover_manifest.json
 python -m unittest discover -s tests -v
@@ -42,6 +44,10 @@ key error; PostgreSQL must roll back the transaction. Never run it on production
 
 Replace `<batch-id>` with the ID printed by the pipeline. The first command
 runs all three stages; use `--extract-transform-only` to skip database writes.
+Use `--demo-files` to read the fictional `demo/bookings.csv` and
+`demo/payments.csv` instead of Supabase source tables. The output under
+`output/batches/<batch-id>/transformed/` includes cleaned and transformed
+CSV files which Excel can open. These are CSV files, not `.xlsx` workbooks.
 The standalone load command is for an approved batch that was not loaded yet. Validation
 requires an APPROVED manifest and matching hashes, counts, and amount totals.
 The loader writes bookings before payment summaries with upserts in one

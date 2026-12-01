@@ -70,6 +70,19 @@ overwrite existing records. These are valid source rows; intentionally
 malformed CSV fixtures belong to the later validation issue.
 # Expanded demo dataset
 
+`bookings.csv` and `payments.csv` are fictional sample inputs containing 50
+rows each. All booking names intentionally contain extra outer whitespace.
+Run `python main.py --demo-files` to extract these local files, transform them,
+and load the configured demo target. To produce files without writing to any
+database, run `python main.py --demo-files --extract-transform-only`.
+
+The printed batch folder contains `cleaned_bookings.csv`,
+`cleaned_payments.csv`, `transformed_bookings.csv`, and
+`transformed_payments.csv` under `transformed/`. Open CSV files in Excel;
+they are not `.xlsx` workbooks. Use Excel's text import for UUID and timestamp
+columns to prevent automatic type changes. Keep the source CSVs unchanged;
+Excel may strip spaces or reformat fields if files are saved from Excel.
+
 For the presentation, run `seed_presentation_50.sql` once after the first two
 seed scripts. It adds bookings/payments 21–50 and puts leading/trailing spaces
 on all 50 demo client names. Stage 2 removes these spaces. This deliberately
