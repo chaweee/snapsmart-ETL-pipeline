@@ -66,7 +66,7 @@ class LoadIntegrationTests(unittest.TestCase):
                     self.assertEqual(cursor.fetchone(), ('payments', 1))
                     cursor.execute('SELECT status, load_start_ts, load_duration_sec FROM analytics.load_logs WHERE run_id = %s', (batch_id,))
                     status, logged_start, duration = cursor.fetchone()
-                    self.assertEqual(status, 'FAILED')
+                    self.assertEqual(status, 'ROLLED_BACK')
                     self.assertEqual(logged_start, started)
                     self.assertGreaterEqual(duration, 5)
                 raise RuntimeError('rollback test fixture')

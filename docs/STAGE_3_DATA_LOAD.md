@@ -80,8 +80,10 @@ transformation IDs, window, input counts, timestamps, status, code version
 and reconciliation summary. Per-table rows also record inserted and updated
 counts, using PostgreSQL's `xmax` result from each upsert. The batch row has
 combined received counts; its insert/update breakdown is not measured.
-After a load transaction fails, the CLI attempts to record a separate FAILED
-log, but an unavailable connection can prevent this. Its start timestamp is
+After a load transaction fails, the CLI attempts to record a separate
+ROLLED_BACK log; operational connection errors are marked FAILED because the
+commit outcome can be uncertain. An unavailable connection can prevent either
+log from being written. Its start timestamp is
 read from the database clock immediately after preflight, and its end is when
 the failure is logged, after rollback. Its duration includes rollback but not
 connection or preflight time.

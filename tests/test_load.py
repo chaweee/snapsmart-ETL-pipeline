@@ -109,10 +109,13 @@ class HandoverTests(unittest.TestCase):
         log_failed_load(connection, manifest, tables, BATCH, 'ValueError', started)
         cursor = connection.cursor.return_value.__enter__.return_value
         sql, params = cursor.execute.call_args_list[0].args
-        self.assertIn("'FAILED'", sql)
+        self.assertIn('INSERT INTO analytics.load_logs', sql)
+        self.assertEqual(params[-2], 'ROLLED_BACK')
         self.assertEqual(params[-1], 'ValueError')
         self.assertEqual(params[4], started)
         self.assertIn('load_duration_sec', cursor.execute.call_args_list[1].args[0])
+        with self.assertRaisesRegex(ValueError, 'Invalid failed load status'):
+            log_failed_load(connection, manifest, tables, BATCH, 'ValueError', started, 'SUCCESS')
         connection.transaction.return_value.__exit__.assert_called_once_with(None, None, None)
 
     def test_quarantine_records_only_tagged_errors(self):

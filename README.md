@@ -50,7 +50,8 @@ but the loader does not delete target rows missing from a later snapshot.
 ## Current limitations
 
 The initial end-to-end load has been verified against the demo project. Load
-metadata contains batch-level and per-table success logs and best-effort failed-load logs;
+metadata contains batch-level and per-table success logs and best-effort
+rollback/failure logs;
 failures before the load transaction, including connection and preflight failures,
 are not logged to the database. Local metadata-only logs record connection and
 preflight failures once a valid handover and DSN exist. Failed database logs
