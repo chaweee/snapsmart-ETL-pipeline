@@ -9,6 +9,7 @@ import io
 import json
 import os
 from pathlib import Path
+import time
 from uuid import UUID, uuid4
 
 
@@ -93,6 +94,25 @@ def load_decision(checks):
                 return 'REJECTED'
             result = 'MANUAL REVIEW'
     return result
+
+
+def connect_target(dsn, *, attempts=3, wait=time.sleep):
+    """Retry only known transient connection failures before any writes occur."""
+    import psycopg
+    if attempts < 1:
+        raise ValueError('Connection attempts must be positive')
+    for attempt in range(attempts):
+        try:
+            return psycopg.connect(dsn, autocommit=True, connect_timeout=10)
+        except psycopg.OperationalError as error:
+            # SQLSTATE class 08 denotes connection exceptions. Some network
+            # failures expose an OSError cause but no SQLSTATE. Authentication,
+            # configuration, and ambiguous errors fail immediately.
+            state = error.sqlstate or ''
+            transient = state.startswith('08') or isinstance(error.__cause__, OSError)
+            if not transient or attempt == attempts - 1:
+                raise
+            wait(2 ** attempt)
 
 
 def validate_handover(path):
@@ -326,7 +346,7 @@ def main(argv=None):
     run_id = str(uuid4())
     try_local_log(manifest['batch_id'], run_id, 'STARTED')
     try:
-        with psycopg.connect(dsn, autocommit=True) as connection:
+        with connect_target(dsn) as connection:
             check_target(connection)
             with connection.cursor() as cursor:
                 cursor.execute('SELECT clock_timestamp()')

@@ -128,12 +128,19 @@ this loader do not respect its advisory lock automatically.
 
 | Problem | Current response | Operator action |
 | --- | --- | --- |
-| Source or target unavailable | Command fails; local load log exists only after a valid handover and DSN | Check network and local credentials; do not share secrets; retry |
+| Source or target unavailable | Known transient target connection errors are retried at most twice before any writes; other errors fail. Local load log exists only after a valid handover and DSN | Check network and local credentials; do not share secrets; retry manually if needed |
 | Handover not approved or artifact changed | Load stops before database writes | Review Stage 2 report or regenerate the batch |
 | Missing target schema or permissions | Preflight stops | Apply reviewed target migrations and grant intended access |
 | Duplicate successful batch | Load stops | Do not force it; a new extraction generates a new batch |
 | Constraint or reconciliation failure | Transaction rolls back; failed log and quarantine are best effort | Review protected logs/quarantine, correct data and rerun |
 | Source changes during paginated export | Cross-table snapshot may be inconsistent | Freeze demo source writes while extracting |
+
+Connection retry is limited to PostgreSQL SQLSTATE class `08` or an underlying
+OS network error, with up to three attempts and 1/2-second backoff. Ambiguous
+connection errors and data/schema/authorization errors are not automatically
+retried. Once a load transaction begins, the loader does not automatically
+retry: a lost connection near commit can leave the outcome uncertain. Check the
+target and batch success log before manually retrying the same handover.
 
 ## Verification and current gaps
 

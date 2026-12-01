@@ -3,10 +3,11 @@ from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import MagicMock
+from unittest.mock import patch
 from decimal import Decimal
 from datetime import datetime, timezone
 
-from src.load import (TARGET_COLUMNS, append_local_log, check_target, load_batch, load_decision, log_failed_load,
+from src.load import (TARGET_COLUMNS, append_local_log, check_target, connect_target, load_batch, load_decision, log_failed_load,
                       quarantine_failed_record, validate_handover, validate_target_rows)
 from src.transform import transform
 
@@ -178,6 +179,37 @@ class HandoverTests(unittest.TestCase):
         self.assertEqual(load_decision({'count': {'passed': False, 'severity': 'critical'}}), 'REJECTED')
         with self.assertRaisesRegex(ValueError, 'Unknown validation severity'):
             load_decision({'unexpected': {'passed': False, 'severity': 'unknown'}})
+
+    def test_transient_connection_failure_retries_with_limit(self):
+        import psycopg
+        failure = psycopg.OperationalError('connection failed')
+        failure.__cause__ = OSError('network error')
+        connection = MagicMock()
+        wait = MagicMock()
+        with patch('psycopg.connect', side_effect=[failure, failure, connection]) as connect:
+            self.assertIs(connect_target('example', wait=wait), connection)
+        self.assertEqual(connect.call_count, 3)
+        self.assertEqual([call.args[0] for call in wait.call_args_list], [1, 2])
+
+    def test_connection_errors_without_transient_signal_do_not_retry(self):
+        import psycopg
+        wait = MagicMock()
+        with patch('psycopg.connect', side_effect=psycopg.OperationalError('invalid credentials')) as connect:
+            with self.assertRaises(psycopg.OperationalError):
+                connect_target('example', wait=wait)
+        self.assertEqual(connect.call_count, 1)
+        wait.assert_not_called()
+
+    def test_transient_connection_retries_stop_after_three_attempts(self):
+        import psycopg
+        failure = psycopg.OperationalError('connection failed')
+        failure.__cause__ = OSError('network error')
+        wait = MagicMock()
+        with patch('psycopg.connect', side_effect=failure) as connect:
+            with self.assertRaises(psycopg.OperationalError):
+                connect_target('example', wait=wait)
+        self.assertEqual(connect.call_count, 3)
+        self.assertEqual(wait.call_count, 2)
 
 
 if __name__ == '__main__':
