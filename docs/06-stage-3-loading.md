@@ -52,8 +52,10 @@ reconciliation error rolls back the transaction. All these checks are treated
 as blocking; there is no separate post-load warning decision engine yet.
 
 On success, `analytics.load_logs` records the run UUID, batch and
-transformation IDs, window, combined input count, timestamps, status, code
-version and reconciliation summary. Insert/update breakdown is not measured.
+transformation IDs, window, input counts, timestamps, status, code version
+and reconciliation summary. Per-table rows also record inserted and updated
+counts, using PostgreSQL's `xmax` result from each upsert. The batch row has
+combined received counts; its insert/update breakdown is not measured.
 After a load transaction fails, the CLI attempts to record a separate FAILED
 log, but an unavailable connection can prevent this. Its timestamps indicate
 logging time, not actual execution start/end. Connection/preflight failures
@@ -77,6 +79,6 @@ transformed output counts and financial totals.
 Opt-in PostgreSQL integration tests verify that duplicate successful batches
 are blocked and an induced foreign-key violation rolls back parent writes.
 See the README for the command. SQL view alignment, persistent rollback status,
-per-table load metrics, storage checks, access-role provisioning, quarantine,
+storage checks, access-role provisioning, quarantine,
 recovery flags, and a dashboard are not implemented or verified. The tests
 do not demonstrate those features.

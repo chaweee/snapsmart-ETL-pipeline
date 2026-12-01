@@ -109,24 +109,30 @@ def load_batch(connection, manifest, tables, run_id=None):
                 VALUES (%s, %s, %s, %s, %s, 'UPSERT', now(), %s, 'RUNNING', 'stage3-v1')""",
                 (run_id, manifest['transformation_run_id'], batch_id, manifest['batch_window'],
                  'batch', len(bookings) + len(payments)))
+            counts = {'bookings': {'inserted': 0, 'updated': 0},
+                      'payments': {'inserted': 0, 'updated': 0}}
             for row in bookings:
                 cursor.execute("""INSERT INTO analytics.bookings
                     (booking_id, client_name, event_date, package_id, booking_status, batch_id)
                     VALUES (%s, %s, %s, %s, %s, %s)
                     ON CONFLICT (booking_id) DO UPDATE SET client_name = EXCLUDED.client_name,
                     event_date = EXCLUDED.event_date, package_id = EXCLUDED.package_id,
-                    booking_status = EXCLUDED.booking_status, batch_id = EXCLUDED.batch_id""",
+                    booking_status = EXCLUDED.booking_status, batch_id = EXCLUDED.batch_id
+                    RETURNING (xmax = 0)""",
                     (row['booking_id'], row['client_name'], row['event_date'], row['package_id'] or None,
                      row['booking_status'], batch_id))
+                counts['bookings']['inserted' if cursor.fetchone()[0] else 'updated'] += 1
             for row in payments:
                 cursor.execute("""INSERT INTO analytics.payments
                     (payment_id, booking_id, down_payment, remaining_balance, total_amount, batch_id)
                     VALUES (%s, %s, %s, %s, %s, %s)
                     ON CONFLICT (payment_id) DO UPDATE SET booking_id = EXCLUDED.booking_id,
                     down_payment = EXCLUDED.down_payment, remaining_balance = EXCLUDED.remaining_balance,
-                    total_amount = EXCLUDED.total_amount, batch_id = EXCLUDED.batch_id""",
+                    total_amount = EXCLUDED.total_amount, batch_id = EXCLUDED.batch_id
+                    RETURNING (xmax = 0)""",
                     (row['payment_id'], row['booking_id'], row['down_payment'], row['remaining_balance'],
-                     row['total_amount'], batch_id))
+                      row['total_amount'], batch_id))
+                counts['payments']['inserted' if cursor.fetchone()[0] else 'updated'] += 1
             cursor.execute('SELECT count(*) FROM analytics.bookings WHERE batch_id = %s', (batch_id,))
             if cursor.fetchone()[0] != len(bookings):
                 raise ValueError('Booking count reconciliation failed')
@@ -140,6 +146,21 @@ def load_batch(connection, manifest, tables, run_id=None):
                     ('total_amount', 'down_payment', 'remaining_balance'), 1)
             ):
                 raise ValueError('Payment count or amount reconciliation failed')
+            for table, rows in [('bookings', bookings), ('payments', payments)]:
+                metrics = counts[table]
+                if metrics['inserted'] + metrics['updated'] != len(rows):
+                    raise ValueError(f'{table}: write count reconciliation failed')
+                cursor.execute("""INSERT INTO analytics.load_logs
+                    (run_id, transformation_run_id, batch_id, batch_window, table_name,
+                     load_type, load_start_ts, load_end_ts, load_duration_sec,
+                     records_received, records_inserted, records_updated, records_rejected,
+                     status, pre_load_result, post_load_result, load_code_version)
+                    VALUES (%s, %s, %s, %s, %s, 'UPSERT', transaction_timestamp(),
+                            clock_timestamp(), EXTRACT(EPOCH FROM (clock_timestamp() - transaction_timestamp())),
+                            %s, %s, %s, 0, 'SUCCESS', %s::jsonb, %s::jsonb, 'stage3-v1')""",
+                    (run_id, manifest['transformation_run_id'], batch_id, manifest['batch_window'],
+                     table, len(rows), metrics['inserted'], metrics['updated'],
+                     json.dumps({'handover': 'APPROVED'}), json.dumps({'reconciled': True})))
             cursor.execute("""UPDATE analytics.load_logs SET status = 'SUCCESS',
                 load_end_ts = clock_timestamp(), load_duration_sec = EXTRACT(EPOCH FROM (clock_timestamp() - load_start_ts)),
                 post_load_result = %s::jsonb WHERE run_id = %s AND table_name = 'batch'""",

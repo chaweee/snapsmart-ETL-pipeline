@@ -49,11 +49,10 @@ but the loader does not delete target rows missing from a later snapshot.
 ## Current limitations
 
 The initial end-to-end load has been verified against the demo project. Load
-metadata contains batch-level success logs and best-effort failed-load logs;
+metadata contains batch-level and per-table success logs and best-effort failed-load logs;
 failures before the load transaction, including connection and preflight failures,
 are not logged to the database. Failed-log timestamps record the logging time,
-not the actual start and end of the failed attempt. Per-table insert/update
-breakdown, quarantine handling, storage capacity
+not the actual start and end of the failed attempt. Quarantine handling, storage capacity
 checks, access roles, and recovery controls are not implemented. The loader
 checks required target columns/types and current-role privileges before loading.
 The optional integration tests exercise a real PostgreSQL transaction, while

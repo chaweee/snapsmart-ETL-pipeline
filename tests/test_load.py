@@ -92,6 +92,23 @@ class HandoverTests(unittest.TestCase):
         transaction = connection.transaction.return_value
         self.assertIs(transaction.__exit__.call_args.args[0], ValueError)
 
+    def test_per_table_logs_count_inserts_and_updates(self):
+        manifest, tables = validate_handover(self.path)
+        tables['transformed_bookings.csv'] = [{'booking_id': BATCH, 'client_name': 'Test',
+                                               'event_date': '2026-01-01', 'package_id': '',
+                                               'booking_status': 'Confirmed'}]
+        tables['transformed_payments.csv'] = [{'payment_id': BATCH, 'booking_id': BATCH,
+                                               'down_payment': '0.00', 'remaining_balance': '0.00',
+                                               'total_amount': '0.00'}]
+        connection = MagicMock()
+        cursor = connection.cursor.return_value.__enter__.return_value
+        cursor.fetchone.side_effect = [None, (True,), (False,), (1,), (1, Decimal('0'), Decimal('0'), Decimal('0'))]
+        load_batch(connection, manifest, tables)
+        per_table = [call.args[1] for call in cursor.execute.call_args_list
+                     if 'transaction_timestamp()' in call.args[0]]
+        self.assertEqual([(args[4], args[5:8]) for args in per_table],
+                         [('bookings', (1, 1, 0)), ('payments', (1, 0, 1))])
+
     def test_reconciliation_error_exits_transaction_with_error(self):
         manifest, tables = validate_handover(self.path)
         connection = MagicMock()
