@@ -1,5 +1,8 @@
 # Stage 3: loading the demo batch
 
+This document describes what the current implementation actually does. Items
+marked as gaps are not yet implemented and must not be presented as complete.
+
 ## Scope and target
 
 The demo uses one Supabase PostgreSQL project, separate from the original
@@ -30,7 +33,7 @@ Unknown member. `remaining_balance` can be negative for overpayments.
 Full source snapshots are loaded using upserts; rows absent from a later
 snapshot are **not deleted or soft-deleted**. There is no SCD Type 2 history.
 
-`analytics.load_logs` records batch-level load results and
+`analytics.load_logs` records batch and per-table load results and
 `analytics.load_quarantine_records` stores a rejected transformed record on
 supported constraint failures. The table relationships are bookings (1) to
 payments (0..1).
@@ -53,6 +56,20 @@ booking foreign key, required columns, and monetary constraints. A write or
 reconciliation error rolls back the transaction. All these checks are treated
 as blocking; there is no separate post-load warning decision engine yet.
 
+| Check | When | Severity / response |
+| --- | --- | --- |
+| Manifest approval, file hashes, headers, counts, key and relationship checks | Pre-load | Critical: stop before target writes |
+| Target columns/types and current-role privileges | Pre-load | Critical: stop before load transaction |
+| Successful duplicate batch | Pre-load, inside transaction and advisory lock | Critical: refuse rerun |
+| Batch counts and payment amount sums | Before commit | Critical: rollback on mismatch |
+| Primary keys, foreign key, required fields, amount constraints | During writes | Critical: database error rolls back transaction |
+
+For a successful target batch, received transformed records equal inserted
+plus updated records, with zero load-level rejected records. Any row failure
+rolls back the entire batch; quarantine records identify a failing row but
+are not counted as successfully loaded. The Stage 2 quality report separately
+reconciles source records as accepted plus rejected, per source table.
+
 On success, `analytics.load_logs` records the run UUID, batch and
 transformation IDs, window, input counts, timestamps, status, code version
 and reconciliation summary. Per-table rows also record inserted and updated
@@ -72,6 +89,15 @@ quarantine. Data, including potential personal information, is stored in the
 payload, so database access must be restricted. Other errors do not necessarily
 identify an individual record and are not quarantined.
 
+The log primary key is `(run_id, table_name)` and the quarantine primary key
+is `quarantine_id`. Both store `batch_id` as UUID for lineage. Logs include
+UTC timestamps, counts, status, validation JSON, an error type and the code
+version string. Quarantine includes JSON payload, reason, resolution flag and
+creation timestamp. These support monitoring and manual investigation; they
+do not currently provide automatic cleanup, resolution or full error coverage.
+The loader uses the configured PostgreSQL role; no dedicated least-privilege
+role is provisioned by the migrations yet.
+
 The CLI also appends JSON lines to `logs/load/load_<batch_id>.log` with UTC
 timestamp, batch/run IDs, STARTED/SUCCESS/FAILED and error type. It does not
 write connection strings or row contents. Missing DSNs and invalid manifests
@@ -81,11 +107,28 @@ retained until an operator removes them; no automatic retention enforcement or
 Windows access-control configuration exists. Restrict the project folder and
 database to authorized team members and back up logs according to team policy.
 
+The team operator should retain logs and quarantine records for at least 90
+days, control access using database roles and operating-system ACLs, and back
+up before deleting anything. These are operational responsibilities, not
+automated guarantees. Quarantine payloads can contain client data; use only
+synthetic data for this demo and never commit logs or credentials.
+
 A successful batch cannot be reloaded using the same batch ID. Failed batches
 can be retried with the same handover, subject to the same checks; there is no
 `--force` option. A new pipeline run creates a new batch and upserts the same
 business keys rather than duplicating target rows. Concurrent loads outside
 this loader do not respect its advisory lock automatically.
+
+## Common problems and mitigation
+
+| Problem | Current response | Operator action |
+| --- | --- | --- |
+| Source or target unavailable | Command fails; local load log exists only after a valid handover and DSN | Check network and local credentials; do not share secrets; retry |
+| Handover not approved or artifact changed | Load stops before database writes | Review Stage 2 report or regenerate the batch |
+| Missing target schema or permissions | Preflight stops | Apply reviewed target migrations and grant intended access |
+| Duplicate successful batch | Load stops | Do not force it; a new extraction generates a new batch |
+| Constraint or reconciliation failure | Transaction rolls back; failed log and quarantine are best effort | Review protected logs/quarantine, correct data and rerun |
+| Source changes during paginated export | Cross-table snapshot may be inconsistent | Freeze demo source writes while extracting |
 
 ## Verification and current gaps
 

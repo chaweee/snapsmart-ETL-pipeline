@@ -13,7 +13,8 @@ never commit or share `.env`. See `docs/01-data-source.md` and
 `docs/02-destination-setup.md` for source and target setup. The target SQL
 migrations must be applied to the demo project in the documented order.
 The current demo uses separate `public` and `analytics` schemas in one
-Supabase project. See `docs/06-stage-3-loading.md` for the load contract.
+Supabase project. See `docs/STAGE_3_DATA_LOAD.md` for the load contract and
+`docs/05-stage-1-and-2.md` for extraction and transformation.
 
 ## Run
 
