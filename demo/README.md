@@ -73,6 +73,10 @@ malformed CSV fixtures belong to the later validation issue.
 `bookings.csv` and `payments.csv` are fictional sample inputs containing 50
 rows each. Booking names contain three intentional, fixable whitespace
 patterns: outer spaces, repeated internal spaces, and tabs.
+Eight bookings also have a missing optional `package_id`. Stage 2 preserves
+the missing value and Stage 3 loads SQL NULL; it does not invent a value.
+Missing required fields, such as `client_name`, are quarantined and put the
+batch into REVIEW rather than being silently filled or loaded.
 Run `python main.py --demo-files` to extract these local files, transform them,
 and load the configured demo target. To produce files without writing to any
 database, run `python main.py --demo-files --extract-transform-only`.

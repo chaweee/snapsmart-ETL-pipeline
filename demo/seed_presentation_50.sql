@@ -44,4 +44,12 @@ FROM generate_series(1, 50) AS demo(n)
 WHERE b.is_test = true
   AND b.id = ('10000000-0000-4000-8000-' || lpad(demo.n::text, 12, '0'))::uuid;
 
+-- Package is optional in the source contract. Leave eight demo values missing;
+-- the pipeline preserves them as missing instead of inventing a package.
+UPDATE public.bookings AS b
+SET package_id = NULL
+FROM generate_series(41, 48) AS demo(n)
+WHERE b.is_test = true
+  AND b.id = ('10000000-0000-4000-8000-' || lpad(demo.n::text, 12, '0'))::uuid;
+
 COMMIT;

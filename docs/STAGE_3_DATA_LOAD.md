@@ -157,7 +157,9 @@ The presentation demo was loaded successfully: 50 source bookings and 50
 source payment transactions yielded 50 target bookings and 50 payment summaries
 with no orphan summaries. The 50 demo source client names have intentional
 extra spaces or tabs; the loaded target names use normalized single spaces.
-This is a demonstration of fixable whitespace, not a claim that the batch contains every
+Eight source bookings have missing optional package IDs, preserved as NULL in
+the target; missing required names cause quarantine and REVIEW instead. This is
+a demonstration of whitespace and optional missing values, not a claim that the batch contains every
 kind of dirty data. The dataset starts with `demo/seed.sql`, followed once by
 `demo/seed_additional_14.sql` and `demo/seed_presentation_50.sql`.
 Payment transactions and summaries have different

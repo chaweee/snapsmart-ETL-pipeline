@@ -166,6 +166,9 @@ class HandoverTests(unittest.TestCase):
         cursor = connection.cursor.return_value.__enter__.return_value
         cursor.fetchone.side_effect = [None, (True,), (False,), (1,), (1, Decimal('0'), Decimal('0'), Decimal('0')), (0,), (0,)]
         load_batch(connection, manifest, tables)
+        booking_write = next(call.args[1] for call in cursor.execute.call_args_list
+                             if 'INSERT INTO analytics.bookings' in call.args[0])
+        self.assertIsNone(booking_write[3])
         per_table = [call.args[1] for call in cursor.execute.call_args_list
                      if 'transaction_timestamp()' in call.args[0]]
         self.assertEqual([(args[4], args[5:8]) for args in per_table],

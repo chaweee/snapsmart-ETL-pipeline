@@ -59,6 +59,14 @@ class TransformationTests(unittest.TestCase):
                 self.assertEqual(cleaned[0]['client_name'], 'Demo Client 01')
                 self.assertEqual(rejected, [])
 
+    def test_missing_optional_package_preserved_but_name_is_required(self):
+        cleaned, _, rejected = process([dict(booking(), package_id='')], [])
+        self.assertEqual(cleaned[0]['package_id'], '')
+        self.assertEqual(rejected, [])
+        cleaned, _, rejected = process([dict(booking(), client_name=' ')], [])
+        self.assertEqual(cleaned, [])
+        self.assertIn('C03', {entry['rule_id'] for entry in rejected})
+
     def test_first_verified_and_overpayment(self):
         later = dict(payment(), id='20000000-0000-4000-8000-000000000002', amount='8000', created_at='2026-02-01T00:00:00+00:00')
         pending = dict(payment(), id='20000000-0000-4000-8000-000000000003', amount='999', status='Rejected')
