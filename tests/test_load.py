@@ -5,7 +5,8 @@ import unittest
 from unittest.mock import MagicMock
 from decimal import Decimal
 
-from src.load import TARGET_COLUMNS, check_target, load_batch, log_failed_load, validate_handover
+from src.load import (TARGET_COLUMNS, check_target, load_batch, log_failed_load,
+                      quarantine_failed_record, validate_handover)
 from src.transform import transform
 
 
@@ -81,6 +82,19 @@ class HandoverTests(unittest.TestCase):
         self.assertIn("'FAILED'", sql)
         self.assertEqual(params[-1], 'ValueError')
         connection.transaction.return_value.__exit__.assert_called_once_with(None, None, None)
+
+    def test_quarantine_records_only_tagged_errors(self):
+        manifest, _ = validate_handover(self.path)
+        connection = MagicMock()
+        error = ValueError('not an integrity error')
+        self.assertFalse(quarantine_failed_record(connection, manifest, BATCH, error))
+        error.load_record = ('payments', 1, {'booking_id': BATCH})
+        error.sqlstate = '23503'
+        self.assertTrue(quarantine_failed_record(connection, manifest, BATCH, error))
+        cursor = connection.cursor.return_value.__enter__.return_value
+        params = cursor.execute.call_args.args[1]
+        self.assertEqual(params[2:4], ('payments', 1))
+        self.assertIn('23503', params[-1])
 
     def test_loader_rejects_duplicate_and_exits_transaction_with_error(self):
         manifest, tables = validate_handover(self.path)

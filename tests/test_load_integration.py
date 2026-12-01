@@ -4,7 +4,7 @@ import os
 import unittest
 from uuid import uuid4
 
-from src.load import load_batch
+from src.load import load_batch, quarantine_failed_record
 
 
 @unittest.skipUnless(os.getenv('SNAPSMART_RUN_DB_TESTS') == '1',
@@ -45,13 +45,22 @@ class LoadIntegrationTests(unittest.TestCase):
                                            'down_payment': '0.00', 'remaining_balance': '0.00',
                                            'total_amount': '0.00'}],
         }
-        with self.assertRaises(self.psycopg.errors.ForeignKeyViolation):
+        with self.assertRaises(self.psycopg.errors.ForeignKeyViolation) as caught:
             load_batch(self.connection, manifest, tables)
+        self.assertEqual(caught.exception.load_record[0:2], ('payments', 1))
         with self.connection.cursor() as cursor:
             cursor.execute('SELECT count(*) FROM analytics.bookings WHERE booking_id = %s', (booking_id,))
             self.assertEqual(cursor.fetchone()[0], 0)
             cursor.execute('SELECT count(*) FROM analytics.load_logs WHERE batch_id = %s', (batch_id,))
             self.assertEqual(cursor.fetchone()[0], 0)
+        # Verify quarantine against PostgreSQL while rolling back the test's own row.
+        with self.assertRaisesRegex(RuntimeError, 'rollback test fixture'):
+            with self.connection.transaction():
+                self.assertTrue(quarantine_failed_record(self.connection, manifest, batch_id, caught.exception))
+                with self.connection.cursor() as cursor:
+                    cursor.execute('SELECT table_name, record_number FROM analytics.load_quarantine_records WHERE run_id = %s', (batch_id,))
+                    self.assertEqual(cursor.fetchone(), ('payments', 1))
+                raise RuntimeError('rollback test fixture')
 
 
 if __name__ == '__main__':

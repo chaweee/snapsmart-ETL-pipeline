@@ -87,6 +87,16 @@ def check_target(connection):
                     raise ValueError(f'Target role lacks {privilege} on analytics.{table}')
 
 
+def execute_row(cursor, sql, params, table, record_number, row):
+    """Attach the offending record only to PostgreSQL integrity errors."""
+    import psycopg
+    try:
+        cursor.execute(sql, params)
+    except psycopg.IntegrityError as error:
+        error.load_record = (table, record_number, dict(row))
+        raise
+
+
 def load_batch(connection, manifest, tables, run_id=None):
     """Upsert a batch atomically, verify it before commit, and reject duplicate batches.
 
@@ -111,8 +121,8 @@ def load_batch(connection, manifest, tables, run_id=None):
                  'batch', len(bookings) + len(payments)))
             counts = {'bookings': {'inserted': 0, 'updated': 0},
                       'payments': {'inserted': 0, 'updated': 0}}
-            for row in bookings:
-                cursor.execute("""INSERT INTO analytics.bookings
+            for number, row in enumerate(bookings, 1):
+                execute_row(cursor, """INSERT INTO analytics.bookings
                     (booking_id, client_name, event_date, package_id, booking_status, batch_id)
                     VALUES (%s, %s, %s, %s, %s, %s)
                     ON CONFLICT (booking_id) DO UPDATE SET client_name = EXCLUDED.client_name,
@@ -120,10 +130,10 @@ def load_batch(connection, manifest, tables, run_id=None):
                     booking_status = EXCLUDED.booking_status, batch_id = EXCLUDED.batch_id
                     RETURNING (xmax = 0)""",
                     (row['booking_id'], row['client_name'], row['event_date'], row['package_id'] or None,
-                     row['booking_status'], batch_id))
+                     row['booking_status'], batch_id), 'bookings', number, row)
                 counts['bookings']['inserted' if cursor.fetchone()[0] else 'updated'] += 1
-            for row in payments:
-                cursor.execute("""INSERT INTO analytics.payments
+            for number, row in enumerate(payments, 1):
+                execute_row(cursor, """INSERT INTO analytics.payments
                     (payment_id, booking_id, down_payment, remaining_balance, total_amount, batch_id)
                     VALUES (%s, %s, %s, %s, %s, %s)
                     ON CONFLICT (payment_id) DO UPDATE SET booking_id = EXCLUDED.booking_id,
@@ -131,7 +141,7 @@ def load_batch(connection, manifest, tables, run_id=None):
                     total_amount = EXCLUDED.total_amount, batch_id = EXCLUDED.batch_id
                     RETURNING (xmax = 0)""",
                     (row['payment_id'], row['booking_id'], row['down_payment'], row['remaining_balance'],
-                      row['total_amount'], batch_id))
+                      row['total_amount'], batch_id), 'payments', number, row)
                 counts['payments']['inserted' if cursor.fetchone()[0] else 'updated'] += 1
             cursor.execute('SELECT count(*) FROM analytics.bookings WHERE batch_id = %s', (batch_id,))
             if cursor.fetchone()[0] != len(bookings):
@@ -186,6 +196,23 @@ def log_failed_load(connection, manifest, tables, run_id, error_code):
                  manifest['batch_window'], sum(len(rows) for rows in tables.values()), error_code))
 
 
+def quarantine_failed_record(connection, manifest, run_id, error):
+    """Store the rejected transformed record in a separate post-rollback transaction."""
+    record = getattr(error, 'load_record', None)
+    if record is None:
+        return False
+    table, number, row = record
+    # SQLSTATE describes the failure without leaking server messages or credentials.
+    reason = f'PostgreSQL constraint violation (SQLSTATE {error.sqlstate or "unknown"})'
+    with connection.transaction():
+        with connection.cursor() as cursor:
+            cursor.execute("""INSERT INTO analytics.load_quarantine_records
+                (run_id, batch_id, table_name, record_number, raw_payload, rejection_reason)
+                VALUES (%s, %s, %s, %s, %s::jsonb, %s)""",
+                (run_id, manifest['batch_id'], table, number, json.dumps(row), reason))
+    return True
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('manifest', type=Path, help='Path to handover_manifest.json')
@@ -215,6 +242,10 @@ def main(argv=None):
                     log_failed_load(connection, manifest, tables, run_id, type(error).__name__)
                 except psycopg.Error:
                     print('Warning: unable to persist failure log; check connection and permissions.')
+                try:
+                    quarantine_failed_record(connection, manifest, run_id, error)
+                except psycopg.Error:
+                    print('Warning: unable to quarantine the rejected record.')
                 raise
     except (psycopg.Error, ValueError) as error:
         # Do not print connection errors, which may contain connection details.

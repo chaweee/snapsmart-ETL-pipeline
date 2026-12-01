@@ -31,8 +31,9 @@ Full source snapshots are loaded using upserts; rows absent from a later
 snapshot are **not deleted or soft-deleted**. There is no SCD Type 2 history.
 
 `analytics.load_logs` records batch-level load results and
-`analytics.load_quarantine_records` is provisioned but not populated by the
-current loader. The table relationships are bookings (1) to payments (0..1).
+`analytics.load_quarantine_records` stores a rejected transformed record on
+supported constraint failures. The table relationships are bookings (1) to
+payments (0..1).
 
 ## Validation and transaction handling
 
@@ -59,7 +60,13 @@ combined received counts; its insert/update breakdown is not measured.
 After a load transaction fails, the CLI attempts to record a separate FAILED
 log, but an unavailable connection can prevent this. Its timestamps indicate
 logging time, not actual execution start/end. Connection/preflight failures
-are not persisted. No rejected-record quarantine capture is implemented.
+are not persisted. For a PostgreSQL integrity error during an individual row
+write, the CLI separately attempts to store the first offending row, its table,
+record number and SQLSTATE in quarantine after rollback. This is best effort:
+a connection failure or insufficient permissions can prevent logging or
+quarantine. Data, including potential personal information, is stored in the
+payload, so database access must be restricted. Other errors do not necessarily
+identify an individual record and are not quarantined.
 
 A successful batch cannot be reloaded using the same batch ID. Failed batches
 can be retried with the same handover, subject to the same checks; there is no
@@ -79,6 +86,6 @@ transformed output counts and financial totals.
 Opt-in PostgreSQL integration tests verify that duplicate successful batches
 are blocked and an induced foreign-key violation rolls back parent writes.
 See the README for the command. SQL view alignment, persistent rollback status,
-storage checks, access-role provisioning, quarantine,
+storage checks, access-role provisioning, comprehensive quarantine handling,
 recovery flags, and a dashboard are not implemented or verified. The tests
 do not demonstrate those features.
