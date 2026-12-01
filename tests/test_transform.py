@@ -34,11 +34,15 @@ class TransformationTests(unittest.TestCase):
             self.assertEqual(report['status'], 'REVIEW')
             manifest = json.loads((directory / 'handover_manifest.json').read_text())
             self.assertEqual(manifest['handover_status'], 'MANUAL REVIEW')
+            self.assertEqual(manifest['transformation_run_id'], report['transformation_run_id'])
+            self.assertNotEqual(manifest['transformation_run_id'], BATCH)
             self.assertEqual(report['tables']['payments'], {'input': 2, 'accepted': 1, 'rejected': 1, 'reconciled': True})
             self.assertIn('7000.00', (directory / 'transformed_payments.csv').read_text())
             before = (directory / 'transformed_payments.csv').read_bytes()
             transform(snapshot, directory)
             self.assertEqual(before, (directory / 'transformed_payments.csv').read_bytes())
+            rerun_manifest = json.loads((directory / 'handover_manifest.json').read_text())
+            self.assertNotEqual(manifest['transformation_run_id'], rerun_manifest['transformation_run_id'])
             with closing(sqlite3.connect(directory / 'quality.sqlite3')) as db:
                 self.assertEqual(db.execute('SELECT batch_id, rule_id FROM quarantine').fetchall(), [(BATCH, 'C07')])
 

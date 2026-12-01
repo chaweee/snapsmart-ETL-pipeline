@@ -14,8 +14,9 @@ cleaned booking and payment-summary analysis. No dashboard is implemented.
 `python main.py` exports the source, extracts a full snapshot, transforms it,
 then loads the approved handover. Runs are on demand; no scheduler is set up.
 The input is `output/batches/<batch-id>/transformed/handover_manifest.json`
-and its two named CSVs. Batch ID is the extraction UUID, also currently used
-as the transformation run ID. The batch window is the full snapshot, not a
+and its two named CSVs. Batch ID is the extraction UUID; every transformation
+execution receives a separate UUID recorded in the report and manifest. The
+batch window is the full snapshot, not a
 date range. Stage 1's paginated API reads are not transactionally consistent
 across tables; freeze source writes during the demo.
 

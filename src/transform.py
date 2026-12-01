@@ -10,7 +10,7 @@ import hashlib
 import json
 from pathlib import Path
 import sqlite3
-from uuid import UUID
+from uuid import UUID, uuid4
 
 BOOKING_STATUSES = {'Pending', 'Awaiting Payment Verification', 'Confirmed',
                     'Payment Insufficient', 'Completed', 'Cancelled'}
@@ -123,6 +123,7 @@ def transform(snapshot, directory):
     manifest_path = directory / 'handover_manifest.json'
     manifest_path.unlink(missing_ok=True)
     run_id = str(UUID(snapshot['run_id']))
+    transformation_run_id = str(uuid4())
     if snapshot.get('extraction_mode') != 'full':
         raise ValueError('Expected a full extraction snapshot')
     raw = snapshot['records']
@@ -178,7 +179,8 @@ def transform(snapshot, directory):
         'referential_integrity': all(p['booking_id'] in booking_ids for p in payments),
         'business_rule_summary_per_booking': len(summaries) == len(bookings),
     }
-    report = {'batch_id': run_id, 'extraction_started_utc': snapshot['extraction_started_utc'],
+    report = {'batch_id': run_id, 'transformation_run_id': transformation_run_id,
+              'extraction_started_utc': snapshot['extraction_started_utc'],
               'batch_window': 'full snapshot', 'status': 'PASS' if not rejected_total and all(checks.values()) else 'REVIEW',
               'rejection_threshold_percent': 0, 'tables': results,
               'checks': {name: {'passed': passed, 'severity': 'critical'} for name, passed in checks.items()},
@@ -191,8 +193,7 @@ def transform(snapshot, directory):
                        'sha256': hashlib.sha256((directory / name).read_bytes()).hexdigest()}
     manifest = {
         'batch_id': run_id,
-        # Stage 2 is currently deterministic per extraction, not a separately logged run.
-        'transformation_run_id': run_id,
+        'transformation_run_id': transformation_run_id,
         'batch_window': report['batch_window'],
         'extraction_started_utc': report['extraction_started_utc'],
         'handover_status': 'APPROVED' if report['status'] == 'PASS' else 'MANUAL REVIEW',

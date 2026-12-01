@@ -36,9 +36,10 @@ remain after a failed rerun; use the exit code, not that file alone. The
 handover manifest is removed before rewriting outputs and published last.
 `handover_manifest.json` identifies the batch, full-snapshot window, output
 row counts, SHA-256 hashes and financial totals. Its status is APPROVED only
-when Stage 2 passes; otherwise it is MANUAL REVIEW. The transformation run ID
-currently equals the extraction batch ID; separate transformation executions
-are not individually logged. Stage 3 must independently verify the manifest
+when Stage 2 passes; otherwise it is MANUAL REVIEW. Each transformation run
+gets its own UUID in the report and manifest; rerunning replaces the batch's
+previous report and manifest, so prior transformation IDs are not retained
+there. Stage 3 must independently verify the manifest
 and files before loading; see `src/load.py` for the current implementation.
 
 ## Stage 1: source and extraction contract
