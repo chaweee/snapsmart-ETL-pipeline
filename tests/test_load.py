@@ -6,7 +6,7 @@ from unittest.mock import MagicMock
 from decimal import Decimal
 from datetime import datetime, timezone
 
-from src.load import (TARGET_COLUMNS, append_local_log, check_target, load_batch, log_failed_load,
+from src.load import (TARGET_COLUMNS, append_local_log, check_target, load_batch, load_decision, log_failed_load,
                       quarantine_failed_record, validate_handover, validate_target_rows)
 from src.transform import transform
 
@@ -159,7 +159,7 @@ class HandoverTests(unittest.TestCase):
         connection = MagicMock()
         cursor = connection.cursor.return_value.__enter__.return_value
         cursor.fetchone.side_effect = [None, (0,), (0, Decimal('0'), Decimal('0'), Decimal('0')), (0,), (1,)]
-        with self.assertRaisesRegex(ValueError, 'referential validation failed'):
+        with self.assertRaisesRegex(ValueError, 'REJECTED.*payment_required_fields_and_references'):
             load_batch(connection, manifest, tables)
         self.assertIs(connection.transaction.return_value.__exit__.call_args.args[0], ValueError)
 
@@ -167,10 +167,17 @@ class HandoverTests(unittest.TestCase):
         manifest, tables = validate_handover(self.path)
         connection = MagicMock()
         cursor = connection.cursor.return_value.__enter__.return_value
-        cursor.fetchone.side_effect = [None, (1,)]
-        with self.assertRaisesRegex(ValueError, 'reconciliation failed'):
+        cursor.fetchone.side_effect = [None, (1,), (0, Decimal('0'), Decimal('0'), Decimal('0')), (0,), (0,)]
+        with self.assertRaisesRegex(ValueError, 'REJECTED.*booking_count'):
             load_batch(connection, manifest, tables)
         self.assertIs(connection.transaction.return_value.__exit__.call_args.args[0], ValueError)
+
+    def test_decision_severity(self):
+        self.assertEqual(load_decision({'count': {'passed': True, 'severity': 'critical'}}), 'APPROVED')
+        self.assertEqual(load_decision({'warning': {'passed': False, 'severity': 'warning'}}), 'MANUAL REVIEW')
+        self.assertEqual(load_decision({'count': {'passed': False, 'severity': 'critical'}}), 'REJECTED')
+        with self.assertRaisesRegex(ValueError, 'Unknown validation severity'):
+            load_decision({'unexpected': {'passed': False, 'severity': 'unknown'}})
 
 
 if __name__ == '__main__':

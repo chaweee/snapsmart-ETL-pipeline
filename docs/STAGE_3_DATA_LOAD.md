@@ -55,7 +55,11 @@ in one transaction. Before commit, it checks batch row counts and payment
 amount sums against the manifest. The database enforces primary keys, the
 booking foreign key, required columns, and monetary constraints. A write or
 reconciliation error rolls back the transaction. All these checks are treated
-as blocking; there is no separate post-load warning decision engine yet.
+as critical. The decision engine returns APPROVED when all checks pass,
+REJECTED for a failed critical check, and MANUAL REVIEW for a failed warning;
+both non-approved decisions abort the transaction. The current post-load
+checks are all critical, so they do not currently produce MANUAL REVIEW.
+Stage 2 separately produces MANUAL REVIEW when its quality checks fail.
 
 | Check | When | Severity / response |
 | --- | --- | --- |

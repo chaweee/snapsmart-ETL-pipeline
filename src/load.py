@@ -82,6 +82,19 @@ def validate_target_rows(tables):
         raise ValueError('A booking is missing its payment summary')
 
 
+def load_decision(checks):
+    """Classify validation results; an unrecognized severity fails closed."""
+    result = 'APPROVED'
+    for check in checks.values():
+        if check['severity'] not in {'critical', 'warning'}:
+            raise ValueError('Unknown validation severity')
+        if not check['passed']:
+            if check['severity'] == 'critical':
+                return 'REJECTED'
+            result = 'MANUAL REVIEW'
+    return result
+
+
 def validate_handover(path):
     """Read and validate a manifest and its exact output bytes; return in-memory rows."""
     path = Path(path)
@@ -203,31 +216,34 @@ def load_batch(connection, manifest, tables, run_id=None):
                     (row['payment_id'], row['booking_id'], row['down_payment'], row['remaining_balance'],
                       row['total_amount'], batch_id), 'payments', number, row)
                 counts['payments']['inserted' if cursor.fetchone()[0] else 'updated'] += 1
+            checks = {}
+            def record_check(name, passed, severity='critical'):
+                checks[name] = {'passed': passed, 'severity': severity}
+
             cursor.execute('SELECT count(*) FROM analytics.bookings WHERE batch_id = %s', (batch_id,))
-            if cursor.fetchone()[0] != len(bookings):
-                raise ValueError('Booking count reconciliation failed')
+            record_check('booking_count', cursor.fetchone()[0] == len(bookings))
             cursor.execute('''SELECT count(*), COALESCE(sum(total_amount), 0),
                 COALESCE(sum(down_payment), 0), COALESCE(sum(remaining_balance), 0)
                 FROM analytics.payments WHERE batch_id = %s''', (batch_id,))
             result = cursor.fetchone()
             expected = manifest['financial_sums']
-            if result[0] != len(payments) or any(
-                result[index] != Decimal(expected[column]) for index, column in enumerate(
-                    ('total_amount', 'down_payment', 'remaining_balance'), 1)
-            ):
-                raise ValueError('Payment count or amount reconciliation failed')
+            record_check('payment_count', result[0] == len(payments))
+            for index, column in enumerate(('total_amount', 'down_payment', 'remaining_balance'), 1):
+                record_check(f'{column}_total', result[index] == Decimal(expected[column]))
             cursor.execute("""SELECT count(*) FROM analytics.bookings
                 WHERE batch_id = %s AND (booking_id IS NULL OR client_name IS NULL
                 OR event_date IS NULL OR booking_status IS NULL)""", (batch_id,))
-            if cursor.fetchone()[0]:
-                raise ValueError('Booking required-field validation failed')
+            record_check('booking_required_fields', cursor.fetchone()[0] == 0)
             cursor.execute("""SELECT count(*) FROM analytics.payments p
                 LEFT JOIN analytics.bookings b ON b.booking_id = p.booking_id
                 WHERE p.batch_id = %s AND (p.payment_id IS NULL OR p.booking_id IS NULL
                 OR p.down_payment IS NULL OR p.remaining_balance IS NULL
                 OR p.total_amount IS NULL OR b.booking_id IS NULL)""", (batch_id,))
-            if cursor.fetchone()[0]:
-                raise ValueError('Payment required-field or referential validation failed')
+            record_check('payment_required_fields_and_references', cursor.fetchone()[0] == 0)
+            decision = load_decision(checks)
+            if decision != 'APPROVED':
+                failed = ', '.join(name for name, check in checks.items() if not check['passed'])
+                raise ValueError(f'{decision}: post-load checks failed: {failed}')
             for table, rows in [('bookings', bookings), ('payments', payments)]:
                 metrics = counts[table]
                 if metrics['inserted'] + metrics['updated'] != len(rows):
@@ -246,7 +262,8 @@ def load_batch(connection, manifest, tables, run_id=None):
             cursor.execute("""UPDATE analytics.load_logs SET status = 'SUCCESS',
                 load_end_ts = clock_timestamp(), load_duration_sec = EXTRACT(EPOCH FROM (clock_timestamp() - load_start_ts)),
                 post_load_result = %s::jsonb WHERE run_id = %s AND table_name = 'batch'""",
-                (json.dumps({'bookings': len(bookings), 'payments': len(payments), 'reconciled': True}), run_id))
+                (json.dumps({'decision': decision, 'checks': checks, 'bookings': len(bookings),
+                             'payments': len(payments), 'reconciled': True}), run_id))
     return run_id
 
 
