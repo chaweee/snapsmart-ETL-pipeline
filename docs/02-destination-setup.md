@@ -2,11 +2,10 @@
 
 ## Deployment status
 
-The owner created a separate Supabase target project. The migrations below
-have not yet been verified there; creating a project does not apply them.
-The source is a separate SnapSmart demo database. The `analytics` schema in
-the target contains the destination tables. The loader is implemented but has
-not yet been verified against the new target database.
+The owner created a demo Supabase project separate from the original SnapSmart
+project. The migrations below were applied there and an end-to-end load was
+verified. The demo source is in `public`, while `analytics` contains the
+destination tables; both schemas are in the same project and database.
 
 ## Apply once
 

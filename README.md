@@ -11,7 +11,9 @@ Install Python 3 and run `python -m pip install -r requirements.txt`. Copy
 `.env.example` to `.env` and set the source and target credentials locally;
 never commit or share `.env`. See `docs/01-data-source.md` and
 `docs/02-destination-setup.md` for source and target setup. The target SQL
-migrations must be applied to the separate target in the documented order.
+migrations must be applied to the demo project in the documented order.
+The current demo uses separate `public` and `analytics` schemas in one
+Supabase project. See `docs/06-stage-3-loading.md` for the load contract.
 
 ## Run
 
@@ -46,7 +48,7 @@ but the loader does not delete target rows missing from a later snapshot.
 
 ## Current limitations
 
-The new target database and end-to-end load have not yet been verified. Load
+The initial end-to-end load has been verified against the demo project. Load
 metadata contains batch-level success logs and best-effort failed-load logs;
 failures before the load transaction, including connection and preflight failures,
 are not logged to the database. Failed-log timestamps record the logging time,
