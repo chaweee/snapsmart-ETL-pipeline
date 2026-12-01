@@ -68,3 +68,10 @@ The seed uses fixed primary keys and a transaction: rerunning it raises a
 duplicate-key error and rolls back the attempted inserts. It does not
 overwrite existing records. These are valid source rows; intentionally
 malformed CSV fixtures belong to the later validation issue.
+# Expanded demo dataset
+
+After applying `source_schema.sql` and `seed.sql` to the **demo project only**,
+`seed_additional_14.sql` adds 14 fictional bookings and 14 payments, bringing
+the original seed from 6 to 20 of each. Run it only once; it fails on existing
+fixed IDs and rolls back rather than duplicating rows. Never run it against the
+original SnapSmart project. Re-extract after seeding to produce a new batch.

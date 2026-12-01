@@ -144,9 +144,10 @@ target and batch success log before manually retrying the same handover.
 
 ## Verification and current gaps
 
-The six-row demo was loaded successfully: 6 source bookings and 6 source
-payment transactions yielded 6 target bookings and 6 payment summaries with
-no orphan summaries. Payment transactions and summaries have different
+The expanded 20-row demo was loaded successfully: 20 source bookings and 20
+source payment transactions yielded 20 target bookings and 20 payment summaries
+with no orphan summaries. This dataset starts with `demo/seed.sql` and adds
+`demo/seed_additional_14.sql` once. Payment transactions and summaries have different
 granularity, so their counts must not generally be equated. The Stage 2 report
 reconciles source transaction counts; the manifest and loader reconcile
 transformed output counts and financial totals.
